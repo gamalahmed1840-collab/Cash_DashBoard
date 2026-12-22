@@ -1,0 +1,1723 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>نظام متابعة تدفقات المحافظ والكاش</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    body { font-family: 'Cairo', 'Inter', system-ui, sans-serif; }
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+    .fade-in { animation: fadeIn 0.18s ease-out; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+    input[type="number"]::-webkit-inner-spin-button,
+    input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+    input[type="number"] { -moz-appearance: textfield; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900 min-h-screen">
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="fixed bottom-4 left-4 z-50 flex flex-col gap-2 max-w-sm"></div>
+
+  <!-- Confirm Modal -->
+  <div id="confirm-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4">
+    <div class="bg-white rounded-2xl shadow-xl max-w-md w-full p-6 fade-in">
+      <h3 id="confirm-title" class="text-lg font-extrabold text-slate-900">تأكيد</h3>
+      <p id="confirm-message" class="text-sm text-slate-600 mt-1.5"></p>
+      <div class="flex justify-end gap-2 mt-6">
+        <button type="button" id="confirm-cancel-btn" class="px-4 py-2 rounded-xl text-sm font-bold bg-slate-100 hover:bg-slate-200 text-slate-700">إلغاء</button>
+        <button type="button" id="confirm-ok-btn" class="px-4 py-2 rounded-xl text-sm font-bold bg-rose-600 hover:bg-rose-700 text-white">تأكيد الحذف</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Edit Wallet/Account Modal -->
+  <div id="edit-acc-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4">
+    <div class="bg-white rounded-2xl shadow-xl max-w-md w-full p-6 fade-in">
+      <div class="flex items-center justify-between mb-4">
+        <h3 class="text-lg font-extrabold text-slate-900">تعديل الحساب / الخط</h3>
+        <button type="button" id="edit-acc-close" class="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <form id="edit-acc-form" class="space-y-3">
+        <input type="hidden" id="edit-acc-id" />
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">اسم الحساب</label>
+          <input type="text" id="edit-acc-name" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">النوع</label>
+          <select id="edit-acc-type" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
+            <option value="محفظة إلكترونية">محفظة إلكترونية</option>
+            <option value="انستا باي">انستا باي</option>
+            <option value="ماكينة فوري">ماكينة فوري</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">الرقم / المعرف</label>
+          <input type="text" id="edit-acc-number" required dir="ltr" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">الرصيد الافتتاحي (ج.م)</label>
+          <input type="number" id="edit-acc-opening" min="0" step="0.01" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-bold tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+        </div>
+        <div class="flex justify-end gap-2 pt-3">
+          <button type="button" id="edit-acc-cancel" class="px-4 py-2 rounded-xl text-sm font-bold bg-slate-100 hover:bg-slate-200 text-slate-700">إلغاء</button>
+          <button type="submit" class="px-4 py-2 rounded-xl text-sm font-bold bg-indigo-600 hover:bg-indigo-700 text-white">حفظ التعديلات</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Add / Edit Customer Modal -->
+  <div id="cust-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4">
+    <div class="bg-white rounded-2xl shadow-xl max-w-md w-full p-6 fade-in">
+      <div class="flex items-center justify-between mb-4">
+        <h3 id="cust-modal-title" class="text-lg font-extrabold text-slate-900">إضافة حساب عميل جديد</h3>
+        <button type="button" id="cust-modal-close" class="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <form id="cust-form" class="space-y-3">
+        <input type="hidden" id="cust-id" />
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">اسم الشخص / العميل</label>
+          <input type="text" id="cust-name" required placeholder="مثلاً: أحمد محمد" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-amber-500" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">رقم الموبايل (اختياري)</label>
+          <input type="text" id="cust-phone" dir="ltr" placeholder="010xxxxxxxx" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-amber-500" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">رصيد افتتاحي قديم عليه (ج.م)</label>
+          <input type="number" id="cust-opening" min="0" step="0.01" value="0" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm font-bold tabular-nums focus:outline-none focus:ring-2 focus:ring-amber-500" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">ملاحظات (اختياري)</label>
+          <input type="text" id="cust-notes" placeholder="تفاصيل إضافية..." class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500" />
+        </div>
+        <div class="flex justify-end gap-2 pt-3">
+          <button type="button" id="cust-modal-cancel" class="px-4 py-2 rounded-xl text-sm font-bold bg-slate-100 hover:bg-slate-200 text-slate-700">إلغاء</button>
+          <button type="submit" class="px-4 py-2 rounded-xl text-sm font-bold bg-amber-600 hover:bg-amber-700 text-white">حفظ الحساب</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Collect Cash Payment Modal -->
+  <div id="collect-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4">
+    <div class="bg-white rounded-2xl shadow-xl max-w-md w-full p-6 fade-in">
+      <div class="flex items-center justify-between mb-4">
+        <h3 class="text-lg font-extrabold text-slate-900">تحصيل دفعة كاش للدرج</h3>
+        <button type="button" id="collect-close" class="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <div class="bg-amber-50 border border-amber-200 rounded-xl p-3.5 text-xs space-y-1 mb-4">
+        <div class="flex justify-between"><span class="text-amber-800">العميل:</span><strong id="collect-cust-name" class="text-amber-950">—</strong></div>
+        <div class="flex justify-between"><span class="text-amber-800">إجمالي عليه:</span><strong id="collect-due" class="tabular-nums text-amber-950">—</strong></div>
+        <div class="flex justify-between"><span class="text-amber-800">المسدد سابقاً:</span><strong id="collect-paid" class="tabular-nums text-emerald-700">—</strong></div>
+        <div class="flex justify-between pt-1 border-t border-amber-200"><span class="font-bold text-amber-900">المتبقي الحالي:</span><strong id="collect-rem" class="tabular-nums text-rose-700">—</strong></div>
+      </div>
+      <form id="collect-form" class="space-y-3">
+        <input type="hidden" id="collect-cust-id" />
+        <div>
+          <div class="flex items-center justify-between mb-1">
+            <label for="collect-amount" class="block text-xs font-bold text-slate-700">قيمة الدفعة المستلمة كاش (ج.م)</label>
+            <button type="button" id="collect-full-btn" class="text-[11px] font-bold text-emerald-700 hover:underline">تحصيل المتبقي بالكامل</button>
+          </div>
+          <input type="number" id="collect-amount" min="0.01" step="0.01" required class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-lg font-extrabold tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+        </div>
+        <div>
+          <label for="collect-notes" class="block text-xs font-bold text-slate-700 mb-1">ملاحظات (اختياري)</label>
+          <input type="text" id="collect-notes" placeholder="مثلاً: دفعة نقدية..." class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+        </div>
+        <div class="flex justify-end gap-2 pt-3">
+          <button type="button" id="collect-cancel" class="px-4 py-2 rounded-xl text-sm font-bold bg-slate-100 hover:bg-slate-200 text-slate-700">إلغاء</button>
+          <button type="submit" class="px-4 py-2 rounded-xl text-sm font-bold bg-emerald-600 hover:bg-emerald-700 text-white">تأكيد وإضافة للكاش</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Header -->
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-40">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      <div class="flex items-center justify-between h-16 gap-3">
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white flex items-center justify-center shrink-0">
+            <i data-lucide="wallet" class="w-5 h-5"></i>
+          </div>
+          <div class="min-w-0">
+            <h1 class="text-base sm:text-lg font-extrabold text-slate-900 truncate">متابعة تدفقات الكاش والمحافظ</h1>
+            <p class="text-xs text-slate-500 hidden sm:block">نسخة جديدة نظيفة • استلام • تحويل كاش • آجل وعملاء • جرد يومي</p>
+          </div>
+        </div>
+        <a href="https://docs.google.com/spreadsheets/d/10_HAdp8OJsf4bUDJT5uhUPC6uvjO0wdyDgW0bDk9wQI/edit" target="_blank" rel="noopener noreferrer"
+          class="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-3 py-2 rounded-xl transition shrink-0">
+          <i data-lucide="sheet" class="w-4 h-4"></i>
+          <span class="hidden sm:inline">فتح الشيت الجديد</span>
+        </a>
+      </div>
+
+      <nav class="flex items-center gap-1 overflow-x-auto pb-2 pt-1" aria-label="الأقسام">
+        <button type="button" data-tab="dashboard" class="nav-tab flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-sm font-bold whitespace-nowrap bg-indigo-600 text-white transition">
+          <i data-lucide="layout-dashboard" class="w-4 h-4"></i>
+          لوحة التحكم
+        </button>
+        <button type="button" data-tab="accounts" class="nav-tab flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-sm font-bold whitespace-nowrap text-slate-600 hover:bg-slate-100 transition">
+          <i data-lucide="credit-card" class="w-4 h-4"></i>
+          الحسابات والخطوط
+        </button>
+        <button type="button" data-tab="credit" class="nav-tab flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-sm font-bold whitespace-nowrap text-slate-600 hover:bg-slate-100 transition">
+          <i data-lucide="users" class="w-4 h-4"></i>
+          الآجل والعملاء
+          <span id="nav-credit-badge" class="hidden text-[10px] font-extrabold px-1.5 py-0.5 rounded-full bg-amber-500 text-white">0</span>
+        </button>
+        <button type="button" data-tab="closing" class="nav-tab flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-sm font-bold whitespace-nowrap text-slate-600 hover:bg-slate-100 transition">
+          <i data-lucide="calculator" class="w-4 h-4"></i>
+          جرد اليومية
+        </button>
+        <button type="button" data-tab="sheets" class="nav-tab flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-sm font-bold whitespace-nowrap text-slate-600 hover:bg-slate-100 transition">
+          <i data-lucide="file-spreadsheet" class="w-4 h-4"></i>
+          الربط والتقارير
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+
+    <!-- ==================== TAB 1: DASHBOARD ==================== -->
+    <section id="tab-dashboard" class="tab-panel space-y-6 fade-in">
+      <!-- KPI Row -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+        <div class="bg-gradient-to-br from-emerald-600 to-teal-700 text-white rounded-2xl p-5 shadow-sm">
+          <div class="text-xs font-semibold text-emerald-100">الكاش المتاح بالدرج</div>
+          <p id="kpi-cash" class="text-2xl font-extrabold mt-2 tabular-nums">0 ج.م</p>
+          <p id="kpi-cash-sub" class="text-[11px] text-emerald-100 mt-1">افتتاحي: 0 ج.م</p>
+        </div>
+        <div class="bg-white border border-slate-200 rounded-2xl p-5">
+          <div class="text-xs font-semibold text-slate-500">المحافظ الإلكترونية</div>
+          <p id="kpi-wallets" class="text-2xl font-extrabold text-slate-900 mt-2 tabular-nums">0 ج.م</p>
+          <p id="kpi-wallets-count" class="text-[11px] text-slate-500 mt-1">0 خطوط</p>
+        </div>
+        <div class="bg-white border border-slate-200 rounded-2xl p-5">
+          <div class="text-xs font-semibold text-slate-500">انستا باي</div>
+          <p id="kpi-instapay" class="text-2xl font-extrabold text-slate-900 mt-2 tabular-nums">0 ج.م</p>
+          <p id="kpi-instapay-count" class="text-[11px] text-slate-500 mt-1">0 حسابات</p>
+        </div>
+        <div class="bg-white border border-slate-200 rounded-2xl p-5">
+          <div class="text-xs font-semibold text-slate-500">مكن فوري</div>
+          <p id="kpi-fawry" class="text-2xl font-extrabold text-slate-900 mt-2 tabular-nums">0 ج.م</p>
+          <p id="kpi-fawry-count" class="text-[11px] text-slate-500 mt-1">0 ماكينات</p>
+        </div>
+        <div class="bg-slate-900 text-white rounded-2xl p-5">
+          <div class="text-xs font-semibold text-slate-300">إجمالي السيولة (كاش + خطوط)</div>
+          <p id="kpi-total" class="text-2xl font-extrabold mt-2 tabular-nums">0 ج.م</p>
+          <p id="kpi-credit-sub" class="text-[11px] text-amber-300 mt-1">آجل عند العملاء: 0 ج.م</p>
+        </div>
+      </div>
+
+      <!-- Entry Form + Charts -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div class="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-6">
+          <h2 class="text-base font-extrabold text-slate-900 mb-4 flex items-center gap-2">
+            <i data-lucide="plus-circle" class="w-5 h-5 text-indigo-600"></i>
+            تسجيل عملية جديدة
+          </h2>
+          <form id="tx-form" class="space-y-4">
+            <input type="hidden" id="tx-type" value="استلام" />
+            <div class="grid grid-cols-3 gap-2">
+              <button type="button" data-type="استلام" id="type-receive-btn" class="tx-type-btn p-2.5 rounded-xl border-2 border-indigo-600 bg-indigo-50 text-indigo-700 text-center transition">
+                <div class="text-xs sm:text-sm font-extrabold">استلام</div>
+                <div class="text-[10px] opacity-80">+ خط | − كاش</div>
+              </button>
+              <button type="button" data-type="تحويل كاش" id="type-send-btn" class="tx-type-btn p-2.5 rounded-xl border-2 border-slate-200 bg-white text-slate-600 text-center transition">
+                <div class="text-xs sm:text-sm font-extrabold">تحويل كاش</div>
+                <div class="text-[10px] opacity-80">− خط | + كاش</div>
+              </button>
+              <button type="button" data-type="تحويل آجل" id="type-credit-btn" class="tx-type-btn p-2.5 rounded-xl border-2 border-slate-200 bg-white text-slate-600 text-center transition">
+                <div class="text-xs sm:text-sm font-extrabold">تحويل آجل</div>
+                <div class="text-[10px] opacity-80">− خط | دفعات</div>
+              </button>
+            </div>
+
+            <div>
+              <label for="tx-account" class="block text-xs font-bold text-slate-600 mb-1">الحساب / الخط / الماكينة</label>
+              <select id="tx-account" required class="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500"></select>
+            </div>
+
+            <div id="tx-customer-wrap" class="hidden">
+              <div class="flex items-center justify-between mb-1">
+                <label for="tx-customer" class="block text-xs font-bold text-amber-800">اختر حساب العميل</label>
+                <button type="button" id="quick-add-cust-btn" class="text-[11px] font-extrabold text-amber-700 hover:underline">+ عميل جديد</button>
+              </div>
+              <select id="tx-customer" class="w-full px-3 py-2.5 rounded-xl border border-amber-300 bg-amber-50/50 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-amber-500"></select>
+            </div>
+
+            <div>
+              <label for="tx-amount" class="block text-xs font-bold text-slate-600 mb-1">قيمة العملية على الخط (ج.م)</label>
+              <input type="number" id="tx-amount" min="0.01" step="0.01" placeholder="مثلاً: 1500" required
+                class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-lg font-extrabold tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              <div class="flex flex-wrap gap-1.5 mt-2">
+                <button type="button" data-quick="100" class="quick-amt text-xs font-bold px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200">100</button>
+                <button type="button" data-quick="200" class="quick-amt text-xs font-bold px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200">200</button>
+                <button type="button" data-quick="500" class="quick-amt text-xs font-bold px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200">500</button>
+                <button type="button" data-quick="1000" class="quick-amt text-xs font-bold px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200">1,000</button>
+                <button type="button" data-quick="2000" class="quick-amt text-xs font-bold px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200">2,000</button>
+                <button type="button" data-quick="5000" class="quick-amt text-xs font-bold px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200">5,000</button>
+              </div>
+            </div>
+
+            <div>
+              <div class="flex items-center justify-between mb-1">
+                <label id="tx-cash-label" for="tx-cash-amount" class="block text-xs font-bold text-rose-700">الكاش الفعلي اللي خرج من الدرج (ج.م)</label>
+                <button type="button" id="match-cash-btn" class="text-[11px] font-bold text-indigo-600 hover:underline">مطابقة مع الخط</button>
+              </div>
+              <input type="number" id="tx-cash-amount" step="0.01" placeholder="0" required
+                class="w-full px-3.5 py-2.5 rounded-xl border-2 border-rose-400 bg-rose-50/70 text-base font-extrabold text-rose-900 tabular-nums focus:outline-none focus:ring-2 focus:ring-rose-500" />
+            </div>
+
+            <div class="rounded-xl bg-slate-50 border border-slate-200 p-3 text-xs space-y-1">
+              <div class="flex justify-between"><span class="text-slate-600">رصيد الخط بعد العملية:</span><span id="preview-account" class="font-extrabold tabular-nums">—</span></div>
+              <div class="flex justify-between"><span class="text-slate-600">الكاش بالدرج بعد العملية:</span><span id="preview-cash" class="font-extrabold tabular-nums">—</span></div>
+              <div class="flex justify-between pt-1 border-t border-slate-200"><span class="text-slate-600">الفرق / المتبقي:</span><span id="preview-diff" class="font-extrabold tabular-nums">—</span></div>
+            </div>
+
+            <div>
+              <label for="tx-notes" class="block text-xs font-bold text-slate-600 mb-1">ملاحظات (اختياري)</label>
+              <input type="text" id="tx-notes" placeholder="ملاحظة أو رقم مرجعي..." class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+            </div>
+
+            <button type="submit" class="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-sm transition">
+              حفظ العملية وتحديث الأرصدة
+            </button>
+          </form>
+        </div>
+
+        <div class="lg:col-span-7 grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div class="bg-white border border-slate-200 rounded-2xl p-5 flex flex-col">
+            <h3 class="text-sm font-extrabold text-slate-900 mb-3">توزيع السيولة الحالية</h3>
+            <div class="relative h-64 flex-1"><canvas id="liquidity-chart"></canvas></div>
+          </div>
+          <div class="bg-white border border-slate-200 rounded-2xl p-5 flex flex-col">
+            <h3 class="text-sm font-extrabold text-slate-900 mb-3">حركة الاستلام والتحويل لكل خط</h3>
+            <div class="relative h-64 flex-1"><canvas id="flow-chart"></canvas></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Line Balances Grid -->
+      <div class="bg-white border border-slate-200 rounded-2xl p-6">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+          <h2 class="text-base font-extrabold text-slate-900">أرصدة الخطوط والحسابات</h2>
+          <div class="flex flex-wrap gap-1.5" id="balance-filters">
+            <button type="button" data-filter="all" class="filter-pill px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-900 text-white">الكل</button>
+            <button type="button" data-filter="محفظة إلكترونية" class="filter-pill px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-100 text-slate-700">المحافظ</button>
+            <button type="button" data-filter="انستا باي" class="filter-pill px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-100 text-slate-700">انستا باي</button>
+            <button type="button" data-filter="ماكينة فوري" class="filter-pill px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-100 text-slate-700">مكن فوري</button>
+          </div>
+        </div>
+        <div id="accounts-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+      </div>
+
+      <!-- Transactions Log -->
+      <div class="bg-white border border-slate-200 rounded-2xl p-6">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+          <div>
+            <h2 class="text-base font-extrabold text-slate-900">سجل العمليات</h2>
+            <p id="tx-summary-line" class="text-xs text-slate-500">لا توجد عمليات بعد.</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <input type="text" id="tx-search" placeholder="بحث..." class="px-3 py-2 rounded-xl border border-slate-300 text-xs w-44 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+            <select id="tx-filter-type" class="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold bg-white">
+              <option value="all">الكل</option>
+              <option value="استلام">استلام</option>
+              <option value="تحويل كاش">تحويل كاش</option>
+              <option value="تحويل آجل">تحويل آجل</option>
+            </select>
+          </div>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm text-right">
+            <thead>
+              <tr class="border-b border-slate-200 text-xs font-bold text-slate-500 bg-slate-50">
+                <th class="py-3 px-3 rounded-r-lg">التاريخ</th>
+                <th class="py-3 px-3">النوع</th>
+                <th class="py-3 px-3">الحساب</th>
+                <th class="py-3 px-3">مبلغ الخط</th>
+                <th class="py-3 px-3">أثر الخط</th>
+                <th class="py-3 px-3">أثر الكاش</th>
+                <th class="py-3 px-3">ملاحظات / العميل</th>
+                <th class="py-3 px-3 rounded-l-lg text-center">حذف</th>
+              </tr>
+            </thead>
+            <tbody id="tx-tbody" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: ACCOUNTS ==================== -->
+    <section id="tab-accounts" class="tab-panel hidden space-y-6 fade-in">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div class="lg:col-span-4 bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
+          <h2 class="text-base font-extrabold text-slate-900">رصيد الكاش الافتتاحي للدرج</h2>
+          <input type="number" id="opening-cash-input" min="0" step="1" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-lg font-extrabold tabular-nums" />
+          <button type="button" id="save-opening-cash-btn" class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold">تحديث الكاش الافتتاحي</button>
+
+          <hr class="border-slate-200" />
+
+          <h3 class="text-base font-extrabold text-slate-900">إضافة خط / حساب جديد</h3>
+          <form id="add-account-form" class="space-y-3">
+            <input type="text" id="acc-name" required placeholder="اسم الحساب (مثلاً: فودافون كاش 3)" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+            <select id="acc-type" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold bg-white">
+              <option value="محفظة إلكترونية">محفظة إلكترونية</option>
+              <option value="انستا باي">انستا باي</option>
+              <option value="ماكينة فوري">ماكينة فوري</option>
+            </select>
+            <input type="text" id="acc-number" required dir="ltr" placeholder="رقم الخط أو الكود" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm tabular-nums" />
+            <input type="number" id="acc-opening" min="0" step="0.01" value="0" required placeholder="الرصيد الافتتاحي" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-bold tabular-nums" />
+            <button type="submit" class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold">إضافة الحساب</button>
+          </form>
+        </div>
+
+        <div class="lg:col-span-8 bg-white border border-slate-200 rounded-2xl p-6">
+          <div class="flex items-center justify-between mb-4">
+            <h2 class="text-base font-extrabold text-slate-900">إدارة الحسابات والخطوط</h2>
+            <span id="manage-acc-count" class="text-xs font-bold bg-slate-100 px-3 py-1 rounded-full">0</span>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-sm text-right">
+              <thead>
+                <tr class="border-b border-slate-200 text-xs font-bold text-slate-500 bg-slate-50">
+                  <th class="py-3 px-3 rounded-r-lg">الاسم</th>
+                  <th class="py-3 px-3">النوع</th>
+                  <th class="py-3 px-3">الرقم</th>
+                  <th class="py-3 px-3">الافتتاحي</th>
+                  <th class="py-3 px-3">الرصيد الحالي</th>
+                  <th class="py-3 px-3 rounded-l-lg text-center">تعديل / حذف</th>
+                </tr>
+              </thead>
+              <tbody id="manage-accounts-tbody" class="divide-y divide-slate-100"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: CREDIT & CUSTOMER ACCOUNTS ==================== -->
+    <section id="tab-credit" class="tab-panel hidden space-y-6 fade-in">
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div class="bg-white border border-slate-200 rounded-2xl p-5">
+          <div class="text-xs font-semibold text-slate-500">عدد حسابات العملاء</div>
+          <p id="cr-kpi-customers" class="text-2xl font-extrabold text-slate-900 mt-1.5 tabular-nums">0</p>
+        </div>
+        <div class="bg-white border border-slate-200 rounded-2xl p-5">
+          <div class="text-xs font-semibold text-slate-500">إجمالي عليه (افتتاحي + تحويلات)</div>
+          <p id="cr-kpi-total" class="text-2xl font-extrabold text-slate-900 mt-1.5 tabular-nums">0 ج.م</p>
+        </div>
+        <div class="bg-white border border-slate-200 rounded-2xl p-5">
+          <div class="text-xs font-semibold text-slate-500">إجمالي المسدد (دخل الكاش)</div>
+          <p id="cr-kpi-paid" class="text-2xl font-extrabold text-emerald-700 mt-1.5 tabular-nums">0 ج.م</p>
+        </div>
+        <div class="bg-amber-50 border border-amber-200 rounded-2xl p-5">
+          <div class="text-xs font-bold text-amber-800">صافي المتبقي عند العملاء</div>
+          <p id="cr-kpi-remaining" class="text-2xl font-extrabold text-amber-900 mt-1.5 tabular-nums">0 ج.م</p>
+        </div>
+      </div>
+
+      <!-- Customers List -->
+      <div id="customers-list-view" class="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 class="text-base font-extrabold text-slate-900">حسابات العملاء والمديونيات</h2>
+            <p class="text-xs text-slate-500">كل شخص له حساب وكشف حساب مستقل لتحويلاته ودفعات السداد.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <input type="text" id="credit-search" placeholder="بحث بالاسم..." class="px-3 py-2 rounded-xl border border-slate-300 text-xs w-40" />
+            <select id="credit-filter" class="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold bg-white">
+              <option value="all">الكل</option>
+              <option value="open">عليهم رصيد</option>
+              <option value="settled">خالصين</option>
+            </select>
+            <button type="button" id="add-customer-btn" class="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold flex items-center gap-1.5">
+              <i data-lucide="user-plus" class="w-4 h-4"></i>
+              إضافة عميل
+            </button>
+          </div>
+        </div>
+        <div id="credit-list" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+      </div>
+
+      <!-- Single Customer Statement -->
+      <div id="customer-ledger-view" class="hidden bg-white border border-slate-200 rounded-2xl p-6 space-y-5">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-200">
+          <div class="flex items-center gap-3">
+            <button type="button" id="back-to-customers-btn" class="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700">
+              <i data-lucide="arrow-right" class="w-4 h-4"></i>
+            </button>
+            <div>
+              <h2 id="ledger-cust-name" class="text-lg font-extrabold text-slate-900">—</h2>
+              <p id="ledger-cust-meta" class="text-xs text-slate-500">—</p>
+            </div>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button type="button" id="ledger-collect-btn" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold">تحصيل دفعة كاش</button>
+            <button type="button" id="ledger-new-credit-btn" class="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold">+ تحويل آجل جديد له</button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-3 gap-3 text-center">
+          <div class="bg-slate-50 border border-slate-200 rounded-xl p-3">
+            <div class="text-[11px] font-bold text-slate-500">إجمالي عليه</div>
+            <div id="ledger-total-due" class="text-lg font-extrabold tabular-nums">0 ج.م</div>
+          </div>
+          <div class="bg-emerald-50 border border-emerald-200 rounded-xl p-3">
+            <div class="text-[11px] font-bold text-emerald-700">المسدد</div>
+            <div id="ledger-total-paid" class="text-lg font-extrabold text-emerald-800 tabular-nums">0 ج.م</div>
+          </div>
+          <div class="bg-amber-50 border border-amber-200 rounded-xl p-3">
+            <div class="text-[11px] font-bold text-amber-800">المتبقي</div>
+            <div id="ledger-balance" class="text-lg font-extrabold text-amber-900 tabular-nums">0 ج.م</div>
+          </div>
+        </div>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm text-right">
+            <thead>
+              <tr class="border-b border-slate-200 text-xs font-bold text-slate-500 bg-slate-50">
+                <th class="py-3 px-3 rounded-r-lg">التاريخ</th>
+                <th class="py-3 px-3">الحركة</th>
+                <th class="py-3 px-3">التفاصيل / الخط</th>
+                <th class="py-3 px-3">عليه (+)</th>
+                <th class="py-3 px-3">مسدد (−)</th>
+                <th class="py-3 px-3">الرصيد</th>
+                <th class="py-3 px-3 rounded-l-lg text-center">حذف</th>
+              </tr>
+            </thead>
+            <tbody id="ledger-tbody" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 4: DAILY CLOSING ==================== -->
+    <section id="tab-closing" class="tab-panel hidden space-y-6 fade-in">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div class="lg:col-span-7 bg-white border border-slate-200 rounded-2xl p-6">
+          <div class="flex items-center justify-between mb-4">
+            <h2 class="text-base font-extrabold text-slate-900">عدّاد فئات الكاش بالدرج</h2>
+            <button type="button" id="clear-denom-btn" class="text-xs font-bold bg-slate-100 hover:bg-rose-50 hover:text-rose-600 px-3 py-1.5 rounded-lg">تصفير</button>
+          </div>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3" id="denom-grid"></div>
+          <div class="mt-5 pt-4 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center gap-3">
+            <label for="actual-cash-input" class="text-sm font-bold text-slate-700 whitespace-nowrap">أو أدخل الكاش الفعلي مباشرة:</label>
+            <input type="number" id="actual-cash-input" min="0" step="0.01" placeholder="مثلاً: 20000" class="flex-1 px-4 py-2.5 rounded-xl border border-slate-300 text-lg font-extrabold tabular-nums" />
+          </div>
+        </div>
+
+        <div class="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
+          <h2 class="text-base font-extrabold text-slate-900">ملخص تقفيل اليومية</h2>
+          <div class="space-y-2 text-sm">
+            <div class="flex justify-between py-1.5 border-b border-slate-100"><span>الكاش الافتتاحي</span><strong id="close-opening" class="tabular-nums">0 ج.م</strong></div>
+            <div class="flex justify-between py-1.5 border-b border-slate-100"><span>الكاش الداخل للدرج (+)</span><strong id="close-in" class="text-emerald-700 tabular-nums">0 ج.م</strong></div>
+            <div class="flex justify-between py-1.5 border-b border-slate-100"><span>الكاش الخارج من الدرج (−)</span><strong id="close-out" class="text-rose-700 tabular-nums">0 ج.م</strong></div>
+            <div class="flex justify-between py-2.5 px-3 rounded-xl bg-slate-50 border border-slate-200"><span class="font-extrabold">الكاش المتوقع</span><strong id="close-expected" class="text-lg tabular-nums">0 ج.م</strong></div>
+            <div class="flex justify-between py-2.5 px-3 rounded-xl bg-indigo-50 border border-indigo-200"><span class="font-extrabold text-indigo-900">الكاش الفعلي</span><strong id="close-actual" class="text-lg text-indigo-900 tabular-nums">—</strong></div>
+          </div>
+          <div id="close-variance-box" class="rounded-2xl p-4 border-2 text-center bg-slate-50 border-slate-200">
+            <div class="text-xs font-bold text-slate-500">الفرق (الفعلي − المتوقع)</div>
+            <div id="close-variance" class="text-2xl font-extrabold mt-1 tabular-nums">—</div>
+            <div id="close-status" class="text-xs font-bold mt-1 text-slate-500">أدخل الكاش الفعلي لعرض الحالة</div>
+          </div>
+          <input type="text" id="close-notes" placeholder="ملاحظات الجرد (اختياري)" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+          <button type="button" id="save-closing-btn" class="w-full py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-extrabold text-sm">حفظ الجرد في السجل</button>
+        </div>
+      </div>
+
+      <div class="bg-white border border-slate-200 rounded-2xl p-6">
+        <h3 class="text-base font-extrabold text-slate-900 mb-4">سجل اليوميات السابقة</h3>
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm text-right">
+            <thead>
+              <tr class="border-b border-slate-200 text-xs font-bold text-slate-500 bg-slate-50">
+                <th class="py-3 px-3 rounded-r-lg">التاريخ</th>
+                <th class="py-3 px-3">المتوقع</th>
+                <th class="py-3 px-3">الفعلي</th>
+                <th class="py-3 px-3">الفرق</th>
+                <th class="py-3 px-3">الحالة</th>
+                <th class="py-3 px-3">ملاحظات</th>
+                <th class="py-3 px-3 rounded-l-lg text-center">حذف</th>
+              </tr>
+            </thead>
+            <tbody id="closings-tbody" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 5: SHEETS & REPORTS ==================== -->
+    <section id="tab-sheets" class="tab-panel hidden space-y-6 fade-in">
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div class="bg-white border border-slate-200 rounded-2xl p-6 space-y-5">
+          <div>
+            <h2 class="text-base font-extrabold text-slate-900">شيت Google Sheets الجديد</h2>
+            <p class="text-xs text-slate-500 mt-1">مجهز بـ 5 تبويبات: الملخص، الحسابات، العمليات، حسابات_العملاء، وجرد_اليومية.</p>
+          </div>
+          <a href="https://docs.google.com/spreadsheets/d/10_HAdp8OJsf4bUDJT5uhUPC6uvjO0wdyDgW0bDk9wQI/edit" target="_blank" rel="noopener noreferrer"
+            class="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-sm flex items-center justify-center gap-2">
+            <i data-lucide="external-link" class="w-4 h-4"></i>
+            فتح الشيت الجديد
+          </a>
+
+          <div class="space-y-2 pt-2 border-t border-slate-200">
+            <h3 class="text-sm font-extrabold">تصدير CSV عربي</h3>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <button type="button" id="export-tx-csv" class="py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold">العمليات</button>
+              <button type="button" id="export-acc-csv" class="py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold">الحسابات</button>
+              <button type="button" id="export-credit-csv" class="py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-bold">العملاء</button>
+              <button type="button" id="export-close-csv" class="py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold">الجرد</button>
+            </div>
+          </div>
+
+          <div class="space-y-2 pt-2 border-t border-slate-200">
+            <h3 class="text-sm font-extrabold">نسخ احتياطي (JSON)</h3>
+            <div class="flex flex-wrap gap-2">
+              <button type="button" id="backup-json-btn" class="py-2 px-4 rounded-xl bg-indigo-50 text-indigo-700 text-xs font-bold">تحميل نسخة</button>
+              <label class="py-2 px-4 rounded-xl bg-slate-100 text-slate-800 text-xs font-bold cursor-pointer">
+                استعادة نسخة
+                <input type="file" id="restore-json-input" accept=".json" class="hidden" />
+              </label>
+              <div class="flex flex-wrap gap-2 mr-auto">
+                <button type="button" id="reset-all-btn" class="py-2 px-4 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold transition">مسح العمليات فقط</button>
+                <button type="button" id="factory-reset-btn" class="py-2 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition">Reset كامل (تصفير الكل)</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
+          <div class="flex items-center justify-between">
+            <h2 class="text-base font-extrabold text-slate-900">الربط المباشر (Apps Script)</h2>
+            <button type="button" id="copy-script-btn" class="px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-bold">نسخ الكود</button>
+          </div>
+          <div class="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
+            <div class="flex flex-col sm:flex-row gap-2">
+              <input type="url" id="sheets-url-input" dir="ltr" placeholder="https://script.google.com/macros/s/.../exec" class="flex-1 px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs" />
+              <button type="button" id="save-sheets-url-btn" class="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold">حفظ</button>
+            </div>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <label class="inline-flex items-center gap-2 text-xs font-semibold cursor-pointer">
+                <input type="checkbox" id="auto-sync-toggle" />
+                إرسال كل عملية جديدة تلقائياً
+              </label>
+              <button type="button" id="pull-from-sheets-btn" class="px-3.5 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold">سحب من الشيت</button>
+            </div>
+            <p id="sheets-sync-status" class="text-[11px] font-semibold text-slate-500">الحالة: غير مربوط حالياً.</p>
+          </div>
+          <pre id="apps-script-code" dir="ltr" class="bg-slate-900 text-emerald-300 text-[11px] p-4 rounded-xl overflow-x-auto leading-relaxed max-h-56">const SHEET_ID = '10_HAdp8OJsf4bUDJT5uhUPC6uvjO0wdyDgW0bDk9wQI';
+
+function doGet() {
+  const ss = SpreadsheetApp.openById(SHEET_ID);
+  const openingCash = Number(ss.getSheetByName('الملخص').getRange('C4').getValue()) || 0;
+  const accRows = ss.getSheetByName('الحسابات').getDataRange().getValues().slice(1);
+  const accounts = accRows.filter(r => r[0] && r[0] !== 'الإجمالي' && r[1]).map(r => ({
+    id: String(r[0]), name: String(r[1]), type: String(r[2] || 'محفظة إلكترونية'),
+    number: String(r[3] || ''), opening: Number(r[4]) || 0
+  }));
+  const txRows = ss.getSheetByName('العمليات').getDataRange().getValues().slice(1);
+  const transactions = txRows.filter(r => r[2] && r[3] && Number(r[5]) > 0).map((r, i) => {
+    const acc = accounts.find(a => a.name === String(r[3]));
+    return {
+      id: String(r[0] || ('TX-' + (i + 2))),
+      timestamp: r[1] ? new Date(r[1]).toISOString() : new Date().toISOString(),
+      type: String(r[2]),
+      accountId: acc ? acc.id : String(r[3]),
+      customerName: String(r[4] || ''),
+      amount: Number(r[5]) || 0,
+      cashAmount: Number(r[6]) || 0,
+      notes: String(r[9] || '')
+    };
+  }).reverse();
+  return ContentService.createTextOutput(JSON.stringify({ ok: true, openingCash, accounts, transactions }))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+function doPost(e) {
+  const data = JSON.parse(e.postData.contents);
+  const ss = SpreadsheetApp.openById(SHEET_ID);
+  const sheet = ss.getSheetByName('العمليات');
+  const idx = sheet.getRange('C2:C20001').getValues().findIndex(r => !r[0]);
+  const row = idx === -1 ? sheet.getLastRow() + 1 : idx + 2;
+  const lineAmt = Number(data.amount) || 0;
+  const cashAmt = Number(data.cashAmount) || 0;
+  sheet.getRange(row, 1, 1, 7).setValues([[
+    data.id || ('TX-' + row),
+    data.timestamp ? new Date(data.timestamp) : new Date(),
+    data.type,
+    data.accountName || '',
+    data.customerName || '',
+    lineAmt,
+    cashAmt
+  ]]);
+  sheet.getRange(row, 10).setValue(data.notes || '');
+  return ContentService.createTextOutput(JSON.stringify({ ok: true, row }))
+    .setMimeType(ContentService.MimeType.JSON);
+}</pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const STORAGE_KEY = 'egypt_cashflow_v2_clean';
+    const DENOMS = [200, 100, 50, 20, 10, 5, 1];
+
+    const DEFAULT_STATE = {
+      openingCash: 20000,
+      accounts: [
+        { id: 'ACC-1', name: 'فودافون كاش 1', type: 'محفظة إلكترونية', number: '01000000001', opening: 10000 },
+        { id: 'ACC-2', name: 'فودافون كاش 2', type: 'محفظة إلكترونية', number: '01000000002', opening: 5000 },
+        { id: 'ACC-3', name: 'أورنج كاش', type: 'محفظة إلكترونية', number: '01200000001', opening: 5000 },
+        { id: 'ACC-4', name: 'اتصالات كاش', type: 'محفظة إلكترونية', number: '01100000001', opening: 3000 },
+        { id: 'ACC-5', name: 'انستا باي', type: 'انستا باي', number: 'account@instapay', opening: 15000 },
+        { id: 'ACC-6', name: 'ماكينة فوري 1', type: 'ماكينة فوري', number: 'FW-001', opening: 7000 }
+      ],
+      transactions: [],
+      customers: [],
+      customerPayments: [],
+      closings: [],
+      sheetsUrl: '',
+      autoSync: false
+    };
+
+    let state = loadState();
+    let currentFilter = 'all';
+    let activeCustomerId = null;
+    let cashManuallyEdited = false;
+    let confirmCallback = null;
+    let liquidityChart = null;
+    let flowChart = null;
+
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const p = JSON.parse(raw);
+          if (p && Array.isArray(p.accounts)) {
+            return {
+              openingCash: Number(p.openingCash) || 0,
+              accounts: p.accounts,
+              transactions: Array.isArray(p.transactions) ? p.transactions : [],
+              customers: Array.isArray(p.customers) ? p.customers : [],
+              customerPayments: Array.isArray(p.customerPayments) ? p.customerPayments : [],
+              closings: Array.isArray(p.closings) ? p.closings : [],
+              sheetsUrl: p.sheetsUrl || '',
+              autoSync: Boolean(p.autoSync)
+            };
+          }
+        }
+      } catch (e) {}
+      return JSON.parse(JSON.stringify(DEFAULT_STATE));
+    }
+
+    function saveState() {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
+    }
+
+    function fmtMoney(n) {
+      return (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 }) + ' ج.م';
+    }
+    function fmtSigned(n) {
+      const v = Number(n) || 0;
+      if (v > 0) return '+' + v.toLocaleString('en-US', { maximumFractionDigits: 2 });
+      if (v < 0) return v.toLocaleString('en-US', { maximumFractionDigits: 2 });
+      return '0';
+    }
+    function esc(s) {
+      return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+    function showToast(msg, type = 'success') {
+      const el = document.createElement('div');
+      const cls = type === 'error' ? 'bg-rose-600' : type === 'info' ? 'bg-slate-800' : 'bg-emerald-600';
+      el.className = `${cls} text-white px-4 py-3 rounded-xl shadow-lg text-xs font-bold fade-in`;
+      el.textContent = msg;
+      document.getElementById('toast-container').appendChild(el);
+      setTimeout(() => { el.remove(); }, 2800);
+    }
+    function openModal(id) {
+      const m = document.getElementById(id);
+      if (m) { m.classList.remove('hidden'); m.classList.add('flex'); }
+    }
+    function closeModal(id) {
+      const m = document.getElementById(id);
+      if (m) { m.classList.add('hidden'); m.classList.remove('flex'); }
+    }
+    function openConfirm(title, message, cb) {
+      document.getElementById('confirm-title').textContent = title;
+      document.getElementById('confirm-message').textContent = message;
+      confirmCallback = cb;
+      openModal('confirm-modal');
+    }
+
+    function computeAccountStats(accId) {
+      const acc = state.accounts.find(a => a.id === accId);
+      if (!acc) return { opening: 0, received: 0, sent: 0, balance: 0 };
+      let received = 0, sent = 0;
+      state.transactions.forEach(tx => {
+        if (tx.accountId !== accId) return;
+        const amt = Number(tx.amount) || 0;
+        if (tx.type === 'استلام') received += amt;
+        else sent += amt;
+      });
+      const opening = Number(acc.opening) || 0;
+      return { opening, received, sent, balance: opening + received - sent };
+    }
+
+    function computeCustomerStats(custId) {
+      const cust = state.customers.find(c => c.id === custId);
+      if (!cust) return { opening: 0, creditSent: 0, totalDue: 0, totalPaid: 0, balance: 0 };
+      const opening = Number(cust.opening) || 0;
+      let creditSent = 0, totalPaid = 0;
+      state.transactions.forEach(tx => {
+        if (tx.type === 'تحويل آجل' && tx.customerId === custId) creditSent += Number(tx.amount) || 0;
+      });
+      state.customerPayments.forEach(p => {
+        if (p.customerId === custId) {
+          const pa = Number(p.amount) || 0;
+          if (pa > 0) totalPaid += pa;
+        }
+      });
+      const totalDue = opening + creditSent;
+      return { opening, creditSent, totalDue, totalPaid, balance: totalDue - totalPaid };
+    }
+
+    function computeTotals() {
+      let totalReceive = 0, totalSend = 0, totalCashIn = 0, totalCashOut = 0, totalExpenses = 0;
+      state.transactions.forEach(tx => {
+        const lineAmt = Number(tx.amount) || 0;
+        const cashAmt = tx.cashAmount !== undefined && tx.cashAmount !== '' ? (Number(tx.cashAmount) || 0) : lineAmt;
+        if (tx.expense) totalExpenses += Number(tx.expense) || 0;
+        if (tx.type === 'استلام') {
+          totalReceive += lineAmt;
+          totalCashOut += cashAmt;
+        } else if (tx.type === 'تحويل كاش' || tx.type === 'تحويل') {
+          totalSend += lineAmt;
+          totalCashIn += cashAmt;
+        } else if (tx.type === 'تحويل آجل') {
+          totalSend += lineAmt;
+        }
+      });
+      state.customerPayments.forEach(p => {
+        const pa = Number(p.amount) || 0;
+        if (pa > 0) totalCashIn += pa;
+        else if (pa < 0) totalExpenses += Math.abs(pa);
+      });
+      const currentCash = (Number(state.openingCash) || 0) + totalCashIn - totalCashOut;
+
+      let walletsTotal = 0, walletsCount = 0, instaTotal = 0, instaCount = 0, fawryTotal = 0, fawryCount = 0;
+      state.accounts.forEach(acc => {
+        const b = computeAccountStats(acc.id).balance;
+        if (acc.type === 'محفظة إلكترونية') { walletsTotal += b; walletsCount++; }
+        else if (acc.type === 'انستا باي') { instaTotal += b; instaCount++; }
+        else { fawryTotal += b; fawryCount++; }
+      });
+
+      let creditDue = 0, creditPaid = 0, creditRem = 0, creditOpenCount = 0;
+      state.customers.forEach(c => {
+        const cs = computeCustomerStats(c.id);
+        creditDue += cs.totalDue;
+        creditPaid += cs.totalPaid;
+        if (cs.balance > 0.01) { creditRem += cs.balance; creditOpenCount++; }
+      });
+
+      return {
+        totalReceive, totalSend, totalCashIn, totalCashOut, totalExpenses, currentCash,
+        walletsTotal, walletsCount, instaTotal, instaCount, fawryTotal, fawryCount,
+        grandTotal: currentCash + walletsTotal + instaTotal + fawryTotal,
+        creditDue, creditPaid, creditRem, creditOpenCount
+      };
+    }
+
+    function badgeClass(type) {
+      if (type === 'محفظة إلكترونية') return 'bg-rose-50 text-rose-700 border-rose-200';
+      if (type === 'انستا باي') return 'bg-violet-50 text-violet-700 border-violet-200';
+      return 'bg-amber-50 text-amber-700 border-amber-200';
+    }
+
+    function renderAll() {
+      const t = computeTotals();
+      document.getElementById('kpi-cash').textContent = fmtMoney(t.currentCash);
+      document.getElementById('kpi-cash-sub').textContent = `افتتاحي: ${fmtMoney(state.openingCash)}`;
+      document.getElementById('kpi-wallets').textContent = fmtMoney(t.walletsTotal);
+      document.getElementById('kpi-wallets-count').textContent = `${t.walletsCount} خطوط`;
+      document.getElementById('kpi-instapay').textContent = fmtMoney(t.instaTotal);
+      document.getElementById('kpi-instapay-count').textContent = `${t.instaCount} حسابات`;
+      document.getElementById('kpi-fawry').textContent = fmtMoney(t.fawryTotal);
+      document.getElementById('kpi-fawry-count').textContent = `${t.fawryCount} ماكينات`;
+      document.getElementById('kpi-total').textContent = fmtMoney(t.grandTotal);
+      document.getElementById('kpi-credit-sub').textContent = t.totalExpenses > 0 ? `آجل: ${fmtMoney(t.creditRem)} • مصاريف: ${fmtMoney(t.totalExpenses)}` : `آجل عند العملاء: ${fmtMoney(t.creditRem)}`;
+
+      renderAccountSelect();
+      renderCustomerSelect();
+      updateTxPreview();
+      renderAccountsGrid();
+      renderTransactionsTable();
+      renderManageAccountsTable();
+      renderCreditTab(t);
+      renderClosingPanel(t);
+      renderClosingsHistory();
+      renderCharts(t);
+
+      document.getElementById('opening-cash-input').value = state.openingCash;
+      const sUrl = document.getElementById('sheets-url-input');
+      if (sUrl && document.activeElement !== sUrl) sUrl.value = state.sheetsUrl || '';
+      document.getElementById('auto-sync-toggle').checked = Boolean(state.autoSync);
+      updateSyncStatus();
+      if (window.lucide) lucide.createIcons();
+    }
+
+    function renderAccountSelect() {
+      const sel = document.getElementById('tx-account');
+      const prev = sel.value;
+      sel.innerHTML = state.accounts.length
+        ? state.accounts.map(a => `<option value="${esc(a.id)}">${esc(a.name)} (${computeAccountStats(a.id).balance.toLocaleString('en-US')} ج.م)</option>`).join('')
+        : '<option value="">أضف حساباً أولاً</option>';
+      if (prev && state.accounts.some(a => a.id === prev)) sel.value = prev;
+    }
+
+    function renderCustomerSelect() {
+      const sel = document.getElementById('tx-customer');
+      const prev = sel.value;
+      sel.innerHTML = state.customers.length
+        ? state.customers.map(c => `<option value="${esc(c.id)}">${esc(c.name)} (عليه: ${computeCustomerStats(c.id).balance.toLocaleString('en-US')} ج.م)</option>`).join('')
+        : '<option value="">لا يوجد عملاء — اضغط «+ عميل جديد»</option>';
+      if (prev && state.customers.some(c => c.id === prev)) sel.value = prev;
+    }
+
+    function getDefaultCashForType(type, lineAmt) {
+      if (!lineAmt || lineAmt <= 0) return type === 'تحويل آجل' ? '0' : '';
+      if (type === 'استلام') return String(Number(Math.max(0, lineAmt - 10).toFixed(2)));
+      if (type === 'تحويل آجل') return '0';
+      return String(Number((lineAmt + 10).toFixed(2)));
+    }
+
+    function applyCashInputTheme(type) {
+      const lbl = document.getElementById('tx-cash-label');
+      const inp = document.getElementById('tx-cash-amount');
+      const btn = document.getElementById('match-cash-btn');
+      if (!lbl || !inp) return;
+      if (type === 'استلام') {
+        lbl.className = 'block text-xs font-bold text-rose-700';
+        inp.className = 'w-full px-3.5 py-2.5 rounded-xl border-2 border-rose-400 bg-rose-50/70 text-base font-extrabold text-rose-900 tabular-nums focus:outline-none focus:ring-2 focus:ring-rose-500';
+        if (btn) btn.textContent = 'اقتراح (−10)';
+      } else if (type === 'تحويل آجل') {
+        lbl.className = 'block text-xs font-bold text-amber-800';
+        inp.className = 'w-full px-3.5 py-2.5 rounded-xl border-2 border-amber-400 bg-amber-50/60 text-base font-extrabold text-amber-900 tabular-nums focus:outline-none focus:ring-2 focus:ring-amber-500';
+        if (btn) btn.textContent = 'تصفير (0)';
+      } else {
+        lbl.className = 'block text-xs font-bold text-emerald-700';
+        inp.className = 'w-full px-3.5 py-2.5 rounded-xl border-2 border-emerald-400 bg-emerald-50/60 text-base font-extrabold text-emerald-900 tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-500';
+        if (btn) btn.textContent = 'اقتراح (+10)';
+      }
+    }
+
+    function updateTxPreview() {
+      const type = document.getElementById('tx-type').value;
+      const accId = document.getElementById('tx-account').value;
+      const amt = Number(document.getElementById('tx-amount').value) || 0;
+      const rawCash = document.getElementById('tx-cash-amount').value;
+      const cashVal = rawCash === '' ? (type === 'تحويل آجل' ? 0 : amt) : (Number(rawCash) || 0);
+      const t = computeTotals();
+
+      const lbl = document.getElementById('tx-cash-label');
+      lbl.textContent = type === 'استلام'
+        ? 'الكاش الفعلي اللي خرج من الدرج (ج.م)'
+        : type === 'تحويل آجل'
+          ? 'دفعة مقدمة الآن (أو رقم سالب يتسجل كمصاريف بدون خصم من الكاش)'
+          : 'الكاش الفعلي اللي دخل الدرج (ج.م)';
+      applyCashInputTheme(type);
+
+      if (!accId || amt <= 0) {
+        document.getElementById('preview-account').textContent = '—';
+        document.getElementById('preview-cash').textContent = '—';
+        document.getElementById('preview-diff').textContent = '—';
+        return;
+      }
+      const nextAcc = type === 'استلام' ? computeAccountStats(accId).balance + amt : computeAccountStats(accId).balance - amt;
+      const effectiveCashDelta = (type === 'تحويل آجل' && cashVal < 0) ? 0 : (type === 'استلام' ? -cashVal : cashVal);
+      const nextCash = t.currentCash + effectiveCashDelta;
+      document.getElementById('preview-account').textContent = fmtMoney(nextAcc);
+      document.getElementById('preview-cash').textContent = fmtMoney(nextCash);
+      const diffEl = document.getElementById('preview-diff');
+      if (type === 'تحويل آجل') {
+        if (cashVal < 0) {
+          diffEl.textContent = `مصاريف (لا يخصم من الكاش): ${fmtMoney(Math.abs(cashVal))}`;
+          diffEl.className = 'font-extrabold tabular-nums text-purple-700';
+        } else {
+          const rem = Math.max(0, amt - cashVal);
+          diffEl.textContent = `متبقي على العميل: ${fmtMoney(rem)}`;
+          diffEl.className = 'font-extrabold tabular-nums text-amber-700';
+        }
+      } else {
+        const diff = cashVal - amt;
+        diffEl.textContent = Math.abs(diff) < 0.01 ? 'متساوي (0)' : `${fmtSigned(diff)} ج.م`;
+        diffEl.className = `font-extrabold tabular-nums ${diff > 0 ? 'text-emerald-700' : diff < 0 ? 'text-amber-700' : 'text-slate-600'}`;
+      }
+    }
+
+    function renderAccountsGrid() {
+      const grid = document.getElementById('accounts-grid');
+      const items = currentFilter === 'all' ? state.accounts : state.accounts.filter(a => a.type === currentFilter);
+      if (!items.length) {
+        grid.innerHTML = '<div class="col-span-full text-center py-6 text-sm text-slate-400">لا توجد حسابات هنا.</div>';
+        return;
+      }
+      grid.innerHTML = items.map(a => {
+        const s = computeAccountStats(a.id);
+        return `
+          <div class="border border-slate-200 rounded-xl p-4 bg-white">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <h3 class="text-sm font-extrabold truncate">${esc(a.name)}</h3>
+                <p class="text-xs text-slate-500 tabular-nums" dir="ltr" style="text-align:right">${esc(a.number)}</p>
+              </div>
+              <span class="text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${badgeClass(a.type)}">${esc(a.type)}</span>
+            </div>
+            <div class="mt-3 pt-3 border-t border-slate-100 flex items-end justify-between">
+              <div>
+                <div class="text-[11px] text-slate-500">الرصيد الحالي</div>
+                <div class="text-lg font-extrabold tabular-nums ${s.balance < 0 ? 'text-rose-600' : 'text-slate-900'}">${fmtMoney(s.balance)}</div>
+              </div>
+              <div class="text-[11px] tabular-nums">
+                <div class="text-emerald-700 font-bold">+${s.received.toLocaleString('en-US')}</div>
+                <div class="text-rose-700 font-bold">−${s.sent.toLocaleString('en-US')}</div>
+              </div>
+            </div>
+          </div>`;
+      }).join('');
+    }
+
+    function renderTransactionsTable() {
+      const tbody = document.getElementById('tx-tbody');
+      const q = document.getElementById('tx-search').value.trim().toLowerCase();
+      const ft = document.getElementById('tx-filter-type').value;
+      const t = computeTotals();
+      document.getElementById('tx-summary-line').textContent = state.transactions.length
+        ? `${state.transactions.length} عملية • كاش داخل: ${fmtMoney(t.totalCashIn)} • كاش خارج: ${fmtMoney(t.totalCashOut)}`
+        : 'لا توجد عمليات بعد.';
+
+      const list = state.transactions.filter(tx => {
+        if (ft !== 'all' && tx.type !== ft) return false;
+        if (q) {
+          const acc = state.accounts.find(a => a.id === tx.accountId);
+          const cust = state.customers.find(c => c.id === tx.customerId);
+          const hay = `${acc ? acc.name : ''} ${cust ? cust.name : ''} ${tx.notes || ''} ${tx.type}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+      if (!list.length) {
+        tbody.innerHTML = '<tr><td colspan="8" class="text-center py-8 text-xs text-slate-400">لا توجد نتائج.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = list.map(tx => {
+        const acc = state.accounts.find(a => a.id === tx.accountId);
+        const cust = state.customers.find(c => c.id === tx.customerId);
+        const isRec = tx.type === 'استلام';
+        const isCredit = tx.type === 'تحويل آجل';
+        const lineAmt = Number(tx.amount) || 0;
+        const cashAmt = tx.cashAmount !== undefined && tx.cashAmount !== '' ? (Number(tx.cashAmount) || 0) : lineAmt;
+        const accImp = isRec ? lineAmt : -lineAmt;
+        const cashImp = isRec ? -cashAmt : cashAmt;
+        const typeCls = isRec ? 'bg-indigo-50 text-indigo-700' : isCredit ? 'bg-amber-50 text-amber-800 border border-amber-200' : 'bg-emerald-50 text-emerald-700';
+        const noteTxt = isCredit ? `عميل: ${cust ? cust.name : (tx.customerName || '—')}${tx.notes ? ' — ' + tx.notes : ''}` : (tx.notes || '—');
+        return `
+          <tr class="hover:bg-slate-50">
+            <td class="py-3 px-3 text-xs text-slate-500 whitespace-nowrap">${esc(new Date(tx.timestamp).toLocaleString('ar-EG', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }))}</td>
+            <td class="py-3 px-3 whitespace-nowrap"><span class="text-xs font-bold px-2.5 py-0.5 rounded-full ${typeCls}">${esc(tx.type)}</span></td>
+            <td class="py-3 px-3 font-bold whitespace-nowrap">${esc(acc ? acc.name : 'محذوف')}</td>
+            <td class="py-3 px-3 font-extrabold tabular-nums whitespace-nowrap">${fmtMoney(lineAmt)}</td>
+            <td class="py-3 px-3 font-bold tabular-nums ${accImp >= 0 ? 'text-emerald-700' : 'text-rose-700'}" dir="ltr" style="text-align:right">${fmtSigned(accImp)}</td>
+            <td class="py-3 px-3 font-bold tabular-nums whitespace-nowrap ${tx.expense > 0 ? 'text-purple-700' : (cashImp >= 0 ? 'text-emerald-700' : 'text-rose-700')}" style="text-align:right">${tx.expense > 0 ? `مصاريف: ${Number(tx.expense).toLocaleString('en-US')}` : `<span dir="ltr">${fmtSigned(cashImp)}</span>`}</td>
+            <td class="py-3 px-3 text-xs text-slate-600 max-w-[180px] truncate">${esc(noteTxt)}</td>
+            <td class="py-3 px-3 text-center">
+              <button type="button" data-del-tx="${esc(tx.id)}" class="del-tx-btn p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+            </td>
+          </tr>`;
+      }).join('');
+    }
+
+    function renderManageAccountsTable() {
+      document.getElementById('manage-acc-count').textContent = `${state.accounts.length} حسابات`;
+      const tbody = document.getElementById('manage-accounts-tbody');
+      if (!state.accounts.length) {
+        tbody.innerHTML = '<tr><td colspan="6" class="text-center py-8 text-xs text-slate-400">لا توجد حسابات.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = state.accounts.map(a => {
+        const s = computeAccountStats(a.id);
+        return `
+          <tr class="hover:bg-slate-50">
+            <td class="py-3 px-3 font-extrabold">${esc(a.name)}</td>
+            <td class="py-3 px-3"><span class="text-[11px] font-bold px-2 py-0.5 rounded-full border ${badgeClass(a.type)}">${esc(a.type)}</span></td>
+            <td class="py-3 px-3 text-xs text-slate-600 tabular-nums" dir="ltr" style="text-align:right">${esc(a.number)}</td>
+            <td class="py-3 px-3 font-bold tabular-nums">${fmtMoney(a.opening)}</td>
+            <td class="py-3 px-3 font-extrabold tabular-nums">${fmtMoney(s.balance)}</td>
+            <td class="py-3 px-3 text-center whitespace-nowrap">
+              <button type="button" data-edit-acc="${esc(a.id)}" class="edit-acc-btn p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-indigo-50" title="تعديل"><i data-lucide="pencil" class="w-4 h-4"></i></button>
+              <button type="button" data-del-acc="${esc(a.id)}" class="del-acc-btn p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50" title="حذف"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+            </td>
+          </tr>`;
+      }).join('');
+    }
+
+    function renderCreditTab(t) {
+      const badge = document.getElementById('nav-credit-badge');
+      if (t.creditOpenCount > 0) { badge.textContent = t.creditOpenCount; badge.classList.remove('hidden'); }
+      else badge.classList.add('hidden');
+
+      document.getElementById('cr-kpi-customers').textContent = state.customers.length;
+      document.getElementById('cr-kpi-total').textContent = fmtMoney(t.creditDue);
+      document.getElementById('cr-kpi-paid').textContent = fmtMoney(t.creditPaid);
+      document.getElementById('cr-kpi-remaining').textContent = fmtMoney(t.creditRem);
+
+      const listView = document.getElementById('customers-list-view');
+      const ledgerView = document.getElementById('customer-ledger-view');
+      if (activeCustomerId && state.customers.some(c => c.id === activeCustomerId)) {
+        listView.classList.add('hidden');
+        ledgerView.classList.remove('hidden');
+        renderCustomerLedger(activeCustomerId);
+        return;
+      }
+      activeCustomerId = null;
+      listView.classList.remove('hidden');
+      ledgerView.classList.add('hidden');
+
+      const q = document.getElementById('credit-search').value.trim().toLowerCase();
+      const f = document.getElementById('credit-filter').value;
+      const items = state.customers.filter(c => {
+        const s = computeCustomerStats(c.id);
+        if (f === 'open' && s.balance <= 0.01) return false;
+        if (f === 'settled' && s.balance > 0.01) return false;
+        if (q && !`${c.name} ${c.phone || ''}`.toLowerCase().includes(q)) return false;
+        return true;
+      });
+      const el = document.getElementById('credit-list');
+      if (!items.length) {
+        el.innerHTML = `<div class="col-span-full text-center py-10 text-sm text-slate-400 font-semibold">لا توجد حسابات عملاء مطابقة — اضغط «إضافة عميل».</div>`;
+        return;
+      }
+      el.innerHTML = items.map(c => {
+        const s = computeCustomerStats(c.id);
+        const settled = s.balance <= 0.01;
+        return `
+          <div class="border ${settled ? 'border-emerald-200 bg-emerald-50/15' : 'border-amber-200 bg-white'} rounded-2xl p-4 space-y-3">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <h3 class="text-sm font-extrabold truncate">${esc(c.name)}</h3>
+                <p class="text-xs text-slate-500 tabular-nums">${esc(c.phone || 'بدون رقم')}</p>
+              </div>
+              <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${settled ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">${settled ? 'خالص' : 'عليه رصيد'}</span>
+            </div>
+            <div class="grid grid-cols-3 gap-2 text-center text-xs">
+              <div class="bg-slate-50 rounded-lg p-2"><span class="block text-[10px] text-slate-500">عليه</span><strong class="tabular-nums">${s.totalDue.toLocaleString('en-US')}</strong></div>
+              <div class="bg-emerald-50 rounded-lg p-2"><span class="block text-[10px] text-emerald-700">مسدد</span><strong class="text-emerald-800 tabular-nums">${s.totalPaid.toLocaleString('en-US')}</strong></div>
+              <div class="${settled ? 'bg-slate-50' : 'bg-rose-50'} rounded-lg p-2"><span class="block text-[10px] ${settled ? 'text-slate-500' : 'text-rose-700'}">متبقي</span><strong class="${settled ? 'text-slate-700' : 'text-rose-800'} tabular-nums">${s.balance.toLocaleString('en-US')}</strong></div>
+            </div>
+            <div class="flex items-center gap-1.5 pt-2 border-t border-slate-100">
+              <button type="button" data-open-cust="${esc(c.id)}" class="open-cust-btn flex-1 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold">كشف الحساب</button>
+              <button type="button" data-collect-cust="${esc(c.id)}" class="collect-cust-btn flex-1 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold">تحصيل</button>
+              <button type="button" data-edit-cust="${esc(c.id)}" class="edit-cust-btn p-2 rounded-xl bg-slate-100 text-slate-600 hover:text-indigo-700"><i data-lucide="pencil" class="w-3.5 h-3.5"></i></button>
+              <button type="button" data-del-cust="${esc(c.id)}" class="del-cust-btn p-2 rounded-xl bg-slate-100 text-slate-600 hover:text-rose-700"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
+            </div>
+          </div>`;
+      }).join('');
+    }
+
+    function renderCustomerLedger(custId) {
+      const c = state.customers.find(x => x.id === custId);
+      if (!c) return;
+      const s = computeCustomerStats(custId);
+      document.getElementById('ledger-cust-name').textContent = c.name;
+      document.getElementById('ledger-cust-meta').textContent = `${c.phone || 'بدون رقم'}${c.notes ? ' • ' + c.notes : ''}`;
+      document.getElementById('ledger-total-due').textContent = fmtMoney(s.totalDue);
+      document.getElementById('ledger-total-paid').textContent = fmtMoney(s.totalPaid);
+      document.getElementById('ledger-balance').textContent = fmtMoney(s.balance);
+
+      const entries = [];
+      if (s.opening > 0) entries.push({ kind: 'open', id: 'OPEN', date: c.createdAt || new Date(0).toISOString(), label: 'رصيد افتتاحي', details: 'رصيد سابق', debit: s.opening, credit: 0 });
+      state.transactions.forEach(tx => {
+        if (tx.type === 'تحويل آجل' && tx.customerId === custId) {
+          const acc = state.accounts.find(a => a.id === tx.accountId);
+          entries.push({ kind: 'tx', id: tx.id, date: tx.timestamp, label: 'تحويل آجل', details: `${acc ? acc.name : 'حساب'}${tx.notes ? ' — ' + tx.notes : ''}`, debit: Number(tx.amount) || 0, credit: 0 });
+        }
+      });
+      state.customerPayments.forEach(p => {
+        if (p.customerId === custId) {
+          entries.push({ kind: 'pay', id: p.id, date: p.date, label: 'دفعة كاش', details: p.notes || 'تحصيل نقدي', debit: 0, credit: Number(p.amount) || 0 });
+        }
+      });
+      entries.sort((a, b) => new Date(a.date) - new Date(b.date));
+
+      const tbody = document.getElementById('ledger-tbody');
+      if (!entries.length) {
+        tbody.innerHTML = '<tr><td colspan="7" class="text-center py-8 text-xs text-slate-400">لا توجد حركات مسجلة بعد.</td></tr>';
+        return;
+      }
+      let run = 0;
+      tbody.innerHTML = entries.map(en => {
+        run += en.debit - en.credit;
+        const b = en.kind === 'pay' ? 'bg-emerald-50 text-emerald-700' : en.kind === 'open' ? 'bg-slate-100 text-slate-700' : 'bg-amber-50 text-amber-800';
+        const d = en.kind === 'open' ? '—' : new Date(en.date).toLocaleString('ar-EG', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+        const del = en.kind === 'open' ? '—' : `<button type="button" data-ledger-kind="${en.kind}" data-ledger-id="${esc(en.id)}" class="ledger-del-btn p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"><i data-lucide="trash-2" class="w-4 h-4"></i></button>`;
+        return `
+          <tr class="hover:bg-slate-50">
+            <td class="py-3 px-3 text-xs text-slate-500 whitespace-nowrap">${esc(d)}</td>
+            <td class="py-3 px-3"><span class="text-xs font-bold px-2 py-0.5 rounded-full ${b}">${esc(en.label)}</span></td>
+            <td class="py-3 px-3 text-xs">${esc(en.details)}</td>
+            <td class="py-3 px-3 font-bold tabular-nums text-rose-700">${en.debit > 0 ? '+' + en.debit.toLocaleString('en-US') : '—'}</td>
+            <td class="py-3 px-3 font-bold tabular-nums ${en.credit < 0 ? 'text-rose-700' : 'text-emerald-700'}">${en.credit !== 0 ? (en.credit > 0 ? '−' + en.credit.toLocaleString('en-US') : '+' + Math.abs(en.credit).toLocaleString('en-US')) : '—'}</td>
+            <td class="py-3 px-3 font-extrabold tabular-nums">${fmtMoney(run)}</td>
+            <td class="py-3 px-3 text-center">${del}</td>
+          </tr>`;
+      }).join('');
+    }
+
+    function buildDenomGrid() {
+      document.getElementById('denom-grid').innerHTML = DENOMS.map(d => `
+        <div class="bg-slate-50 border border-slate-200 rounded-xl p-3">
+          <label class="block text-xs font-extrabold mb-1">فئة ${d} ج.م</label>
+          <input type="number" min="0" step="1" data-denom="${d}" placeholder="0" class="denom-input w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white text-sm font-bold tabular-nums" />
+        </div>`).join('');
+    }
+
+    function renderClosingPanel(t) {
+      document.getElementById('close-opening').textContent = fmtMoney(state.openingCash);
+      document.getElementById('close-in').textContent = '+' + fmtMoney(t.totalCashIn);
+      document.getElementById('close-out').textContent = '−' + fmtMoney(t.totalCashOut);
+      document.getElementById('close-expected').textContent = fmtMoney(t.currentCash);
+      const raw = document.getElementById('actual-cash-input').value;
+      const box = document.getElementById('close-variance-box');
+      const vEl = document.getElementById('close-variance');
+      const sEl = document.getElementById('close-status');
+      const aEl = document.getElementById('close-actual');
+      if (raw === '') {
+        aEl.textContent = '—'; vEl.textContent = '—'; sEl.textContent = 'أدخل الكاش الفعلي';
+        box.className = 'rounded-2xl p-4 border-2 text-center bg-slate-50 border-slate-200';
+        return;
+      }
+      const actual = Number(raw) || 0;
+      const diff = actual - t.currentCash;
+      aEl.textContent = fmtMoney(actual);
+      vEl.textContent = fmtSigned(diff) + ' ج.م';
+      if (Math.abs(diff) < 0.01) {
+        box.className = 'rounded-2xl p-4 border-2 text-center bg-emerald-50 border-emerald-300';
+        sEl.textContent = 'مطابق تماماً ✓';
+      } else if (diff > 0) {
+        box.className = 'rounded-2xl p-4 border-2 text-center bg-sky-50 border-sky-300';
+        sEl.textContent = 'زيادة في الدرج';
+      } else {
+        box.className = 'rounded-2xl p-4 border-2 text-center bg-rose-50 border-rose-300';
+        sEl.textContent = 'عجز في الدرج!';
+      }
+    }
+
+    function renderClosingsHistory() {
+      const tbody = document.getElementById('closings-tbody');
+      if (!state.closings.length) {
+        tbody.innerHTML = '<tr><td colspan="7" class="text-center py-8 text-xs text-slate-400">لا توجد تقفيلات بعد.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = state.closings.map(c => {
+        const lbl = Math.abs(c.diff) < 0.01 ? 'مطابق' : c.diff > 0 ? 'زيادة' : 'عجز';
+        const cls = Math.abs(c.diff) < 0.01 ? 'bg-emerald-50 text-emerald-700' : c.diff > 0 ? 'bg-sky-50 text-sky-700' : 'bg-rose-50 text-rose-700';
+        return `
+          <tr>
+            <td class="py-3 px-3 text-xs">${esc(c.date)}</td>
+            <td class="py-3 px-3 font-bold tabular-nums">${fmtMoney(c.expected)}</td>
+            <td class="py-3 px-3 font-bold tabular-nums">${fmtMoney(c.actual)}</td>
+            <td class="py-3 px-3 font-extrabold tabular-nums" dir="ltr" style="text-align:right">${fmtSigned(c.diff)}</td>
+            <td class="py-3 px-3"><span class="text-xs font-bold px-2 py-0.5 rounded-full ${cls}">${lbl}</span></td>
+            <td class="py-3 px-3 text-xs">${esc(c.notes || '—')}</td>
+            <td class="py-3 px-3 text-center"><button type="button" data-del-close="${esc(c.id)}" class="del-close-btn p-1.5 text-slate-400 hover:text-rose-600"><i data-lucide="trash-2" class="w-4 h-4"></i></button></td>
+          </tr>`;
+      }).join('');
+    }
+
+    function renderCharts(t) {
+      if (typeof Chart === 'undefined') return;
+      const liqCtx = document.getElementById('liquidity-chart').getContext('2d');
+      const flowCtx = document.getElementById('flow-chart').getContext('2d');
+      if (liquidityChart) liquidityChart.destroy();
+      liquidityChart = new Chart(liqCtx, {
+        type: 'doughnut',
+        data: {
+          labels: ['الكاش', 'المحافظ', 'انستا باي', 'فوري'],
+          datasets: [{ data: [Math.max(0, t.currentCash), Math.max(0, t.walletsTotal), Math.max(0, t.instaTotal), Math.max(0, t.fawryTotal)], backgroundColor: ['#059669', '#e11d48', '#7c3aed', '#d97706'], borderWidth: 2, borderColor: '#fff' }]
+        },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom', labels: { font: { family: 'Cairo', size: 11 } } } } }
+      });
+      if (flowChart) flowChart.destroy();
+      flowChart = new Chart(flowCtx, {
+        type: 'bar',
+        data: {
+          labels: state.accounts.map(a => a.name),
+          datasets: [
+            { label: 'استلام', data: state.accounts.map(a => computeAccountStats(a.id).received), backgroundColor: '#4f46e5', borderRadius: 6 },
+            { label: 'تحويل', data: state.accounts.map(a => computeAccountStats(a.id).sent), backgroundColor: '#10b981', borderRadius: 6 }
+          ]
+        },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom', labels: { font: { family: 'Cairo', size: 11 } } } }, scales: { y: { beginAtZero: true } } }
+      });
+    }
+
+    function downloadCSV(name, headers, rows) {
+      const e = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const csv = '\uFEFF' + [headers.map(e).join(','), ...rows.map(r => r.map(e).join(','))].join('\n');
+      const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
+      const a = document.createElement('a'); a.href = url; a.download = name; a.click();
+      URL.revokeObjectURL(url);
+      showToast(`تم تحميل ${name}`);
+    }
+
+    function updateSyncStatus(txt, cls) {
+      const el = document.getElementById('sheets-sync-status');
+      if (txt) { el.textContent = txt; el.className = `text-[11px] font-semibold ${cls || 'text-slate-600'}`; return; }
+      el.textContent = state.sheetsUrl ? (state.autoSync ? 'مربوط مع Google Sheets (إرسال تلقائي مفعّل ✓)' : 'الرابط محفوظ — اضغط سحب من الشيت للمزامنة.') : 'الحالة: غير مربوط حالياً.';
+      el.className = `text-[11px] font-semibold ${state.sheetsUrl ? 'text-emerald-700' : 'text-slate-500'}`;
+    }
+
+    async function pullFromSheets() {
+      if (!state.sheetsUrl) { showToast('احفظ رابط Web App أولاً.', 'error'); return; }
+      updateSyncStatus('جاري السحب...', 'text-indigo-600');
+      try {
+        const res = await fetch(state.sheetsUrl);
+        const data = await res.json();
+        if (!data || !data.ok) throw new Error();
+        if (typeof data.openingCash === 'number') state.openingCash = data.openingCash;
+        if (Array.isArray(data.accounts) && data.accounts.length) state.accounts = data.accounts;
+        if (Array.isArray(data.transactions)) state.transactions = data.transactions;
+        saveState(); renderAll();
+        updateSyncStatus('تمت المزامنة بنجاح ✓', 'text-emerald-700');
+        showToast('تم سحب البيانات من الشيت.');
+      } catch {
+        updateSyncStatus('تعذر الاتصال بالشيت — افتح الملف محلياً بالمتصفح أو تأكد من صلاحية Anyone.', 'text-rose-600');
+        showToast('تعذر الاتصال بالشيت.', 'error');
+      }
+    }
+
+    async function pushTx(tx) {
+      try {
+        const acc = state.accounts.find(a => a.id === tx.accountId);
+        const cust = state.customers.find(c => c.id === tx.customerId);
+        await fetch(state.sheetsUrl, {
+          method: 'POST', mode: 'no-cors',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ id: tx.id, timestamp: tx.timestamp, type: tx.type, accountName: acc ? acc.name : '', customerName: cust ? cust.name : '', amount: tx.amount, cashAmount: tx.cashAmount, notes: tx.notes || '' })
+        });
+      } catch {}
+    }
+
+    function openCustModal(c) {
+      document.getElementById('cust-modal-title').textContent = c ? 'تعديل حساب العميل' : 'إضافة حساب عميل جديد';
+      document.getElementById('cust-id').value = c ? c.id : '';
+      document.getElementById('cust-name').value = c ? c.name : '';
+      document.getElementById('cust-phone').value = c ? (c.phone || '') : '';
+      document.getElementById('cust-opening').value = c ? (c.opening || 0) : 0;
+      document.getElementById('cust-notes').value = c ? (c.notes || '') : '';
+      openModal('cust-modal');
+    }
+
+    function openCollectModal(custId) {
+      const c = state.customers.find(x => x.id === custId);
+      if (!c) return;
+      const s = computeCustomerStats(custId);
+      document.getElementById('collect-cust-id').value = c.id;
+      document.getElementById('collect-cust-name').textContent = c.name;
+      document.getElementById('collect-due').textContent = fmtMoney(s.totalDue);
+      document.getElementById('collect-paid').textContent = fmtMoney(s.totalPaid);
+      document.getElementById('collect-rem').textContent = fmtMoney(s.balance);
+      document.getElementById('collect-amount').value = '';
+      document.getElementById('collect-amount').placeholder = 'أدخل مبلغ الدفعة...';
+      document.getElementById('collect-notes').value = '';
+      openModal('collect-modal');
+    }
+
+    function setTxType(type) {
+      document.getElementById('tx-type').value = type;
+      document.querySelectorAll('.tx-type-btn').forEach(b => {
+        b.className = 'tx-type-btn p-2.5 rounded-xl border-2 border-slate-200 bg-white text-slate-600 text-center transition';
+      });
+      const wrap = document.getElementById('tx-customer-wrap');
+      const custSel = document.getElementById('tx-customer');
+      if (type === 'استلام') {
+        document.getElementById('type-receive-btn').className = 'tx-type-btn p-2.5 rounded-xl border-2 border-indigo-600 bg-indigo-50 text-indigo-700 text-center transition';
+        wrap.classList.add('hidden'); custSel.required = false;
+        cashManuallyEdited = false;
+        document.getElementById('tx-cash-amount').value = getDefaultCashForType('استلام', Number(document.getElementById('tx-amount').value));
+      } else if (type === 'تحويل آجل') {
+        document.getElementById('type-credit-btn').className = 'tx-type-btn p-2.5 rounded-xl border-2 border-amber-500 bg-amber-50 text-amber-800 text-center transition';
+        wrap.classList.remove('hidden'); custSel.required = true;
+        cashManuallyEdited = true;
+        document.getElementById('tx-cash-amount').value = '0';
+      } else {
+        document.getElementById('type-send-btn').className = 'tx-type-btn p-2.5 rounded-xl border-2 border-emerald-600 bg-emerald-50 text-emerald-700 text-center transition';
+        wrap.classList.add('hidden'); custSel.required = false;
+        cashManuallyEdited = false;
+        document.getElementById('tx-cash-amount').value = getDefaultCashForType('تحويل كاش', Number(document.getElementById('tx-amount').value));
+      }
+      updateTxPreview();
+    }
+
+    function bindEvents() {
+      // Tabs
+      document.querySelectorAll('.nav-tab').forEach(btn => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('.nav-tab').forEach(b => b.className = 'nav-tab flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-sm font-bold whitespace-nowrap text-slate-600 hover:bg-slate-100 transition');
+          btn.className = 'nav-tab flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-sm font-bold whitespace-nowrap bg-indigo-600 text-white transition';
+          document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
+          document.getElementById(`tab-${btn.dataset.tab}`).classList.remove('hidden');
+          if (btn.dataset.tab === 'dashboard') renderCharts(computeTotals());
+        });
+      });
+
+      // Tx type & amounts
+      document.querySelectorAll('.tx-type-btn').forEach(b => b.addEventListener('click', () => setTxType(b.dataset.type)));
+      document.querySelectorAll('.quick-amt').forEach(b => b.addEventListener('click', () => {
+        document.getElementById('tx-amount').value = b.dataset.quick;
+        const type = document.getElementById('tx-type').value;
+        if (!cashManuallyEdited) document.getElementById('tx-cash-amount').value = getDefaultCashForType(type, Number(b.dataset.quick));
+        updateTxPreview();
+      }));
+      document.getElementById('tx-amount').addEventListener('input', e => {
+        const type = document.getElementById('tx-type').value;
+        if (!cashManuallyEdited) document.getElementById('tx-cash-amount').value = getDefaultCashForType(type, Number(e.target.value));
+        updateTxPreview();
+      });
+      document.getElementById('tx-cash-amount').addEventListener('input', () => { cashManuallyEdited = true; updateTxPreview(); });
+      document.getElementById('match-cash-btn').addEventListener('click', () => {
+        const type = document.getElementById('tx-type').value;
+        cashManuallyEdited = (type === 'تحويل آجل');
+        document.getElementById('tx-cash-amount').value = getDefaultCashForType(type, Number(document.getElementById('tx-amount').value));
+        updateTxPreview();
+      });
+      document.getElementById('tx-account').addEventListener('change', updateTxPreview);
+
+      // Submit Transaction
+      document.getElementById('tx-form').addEventListener('submit', e => {
+        e.preventDefault();
+        const type = document.getElementById('tx-type').value;
+        const accountId = document.getElementById('tx-account').value;
+        const amount = Number(document.getElementById('tx-amount').value);
+        const rawCash = document.getElementById('tx-cash-amount').value;
+        const cashAmount = rawCash === '' ? (type === 'تحويل آجل' ? 0 : amount) : Number(rawCash);
+        const notes = document.getElementById('tx-notes').value.trim();
+
+        if (!accountId || !amount || amount <= 0) { showToast('أدخل الحساب والمبلغ بشكل صحيح.', 'error'); return; }
+        let customerId = '', customerName = '';
+        if (type === 'تحويل آجل') {
+          customerId = document.getElementById('tx-customer').value;
+          const cust = state.customers.find(c => c.id === customerId);
+          if (!cust) { showToast('اختر عميل أو اضغط «+ عميل جديد».', 'error'); return; }
+          customerName = cust.name;
+        }
+        const isCreditExpense = (type === 'تحويل آجل' && cashAmount < 0);
+        const savedExpense = isCreditExpense ? Math.abs(cashAmount) : 0;
+        const savedCashAmt = isCreditExpense ? 0 : cashAmount;
+        const tx = { id: 'TX-' + Date.now(), timestamp: new Date().toISOString(), type, accountId, amount, cashAmount: savedCashAmt, expense: savedExpense, customerId, customerName, notes };
+        state.transactions.unshift(tx);
+        if (type === 'تحويل آجل' && savedCashAmt > 0) {
+          state.customerPayments.push({ id: 'PAY-' + Date.now(), customerId, amount: savedCashAmt, date: tx.timestamp, notes: 'دفعة مقدمة', sourceTxId: tx.id });
+        }
+        saveState();
+        document.getElementById('tx-amount').value = '';
+        document.getElementById('tx-cash-amount').value = type === 'تحويل آجل' ? '0' : '';
+        document.getElementById('tx-notes').value = '';
+        cashManuallyEdited = (type === 'تحويل آجل');
+        renderAll();
+        showToast(`تم تسجيل ${type} بقيمة ${fmtMoney(amount)}.`);
+        if (state.autoSync && state.sheetsUrl) pushTx(tx);
+      });
+
+      // Filters & Delete Tx
+      document.querySelectorAll('.filter-pill').forEach(b => b.addEventListener('click', () => {
+        currentFilter = b.dataset.filter;
+        document.querySelectorAll('.filter-pill').forEach(x => x.className = 'filter-pill px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-100 text-slate-700');
+        b.className = 'filter-pill px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-900 text-white';
+        renderAccountsGrid();
+      }));
+      document.getElementById('tx-search').addEventListener('input', renderTransactionsTable);
+      document.getElementById('tx-filter-type').addEventListener('change', renderTransactionsTable);
+      document.getElementById('tx-tbody').addEventListener('click', e => {
+        const b = e.target.closest('.del-tx-btn');
+        if (!b) return;
+        const id = b.dataset.delTx;
+        openConfirm('حذف العملية', 'سيتم حذف العملية وإعادة حساب الأرصدة.', () => {
+          state.transactions = state.transactions.filter(t => t.id !== id);
+          state.customerPayments = state.customerPayments.filter(p => p.sourceTxId !== id);
+          saveState(); renderAll(); showToast('تم الحذف.', 'info');
+        });
+      });
+
+      // Accounts Tab
+      document.getElementById('save-opening-cash-btn').addEventListener('click', () => {
+        state.openingCash = Math.max(0, Number(document.getElementById('opening-cash-input').value) || 0);
+        saveState(); renderAll(); showToast('تم تحديث الكاش الافتتاحي.');
+      });
+      document.getElementById('add-account-form').addEventListener('submit', e => {
+        e.preventDefault();
+        state.accounts.push({
+          id: 'ACC-' + Date.now(),
+          name: document.getElementById('acc-name').value.trim(),
+          type: document.getElementById('acc-type').value,
+          number: document.getElementById('acc-number').value.trim(),
+          opening: Number(document.getElementById('acc-opening').value) || 0
+        });
+        saveState(); e.target.reset(); document.getElementById('acc-opening').value = 0;
+        renderAll(); showToast('تمت إضافة الحساب.');
+      });
+      document.getElementById('manage-accounts-tbody').addEventListener('click', e => {
+        const eb = e.target.closest('.edit-acc-btn');
+        if (eb) {
+          const a = state.accounts.find(x => x.id === eb.dataset.editAcc);
+          if (!a) return;
+          document.getElementById('edit-acc-id').value = a.id;
+          document.getElementById('edit-acc-name').value = a.name;
+          document.getElementById('edit-acc-type').value = a.type;
+          document.getElementById('edit-acc-number').value = a.number;
+          document.getElementById('edit-acc-opening').value = a.opening;
+          openModal('edit-acc-modal');
+          return;
+        }
+        const db = e.target.closest('.del-acc-btn');
+        if (db) {
+          openConfirm('حذف الحساب', 'هل تريد حذف هذا الحساب؟', () => {
+            state.accounts = state.accounts.filter(x => x.id !== db.dataset.delAcc);
+            saveState(); renderAll(); showToast('تم حذف الحساب.', 'info');
+          });
+        }
+      });
+      document.getElementById('edit-acc-close').addEventListener('click', () => closeModal('edit-acc-modal'));
+      document.getElementById('edit-acc-cancel').addEventListener('click', () => closeModal('edit-acc-modal'));
+      document.getElementById('edit-acc-form').addEventListener('submit', e => {
+        e.preventDefault();
+        const a = state.accounts.find(x => x.id === document.getElementById('edit-acc-id').value);
+        if (!a) return;
+        a.name = document.getElementById('edit-acc-name').value.trim();
+        a.type = document.getElementById('edit-acc-type').value;
+        a.number = document.getElementById('edit-acc-number').value.trim();
+        a.opening = Number(document.getElementById('edit-acc-opening').value) || 0;
+        saveState(); closeModal('edit-acc-modal'); renderAll(); showToast('تم تعديل الحساب.');
+      });
+
+      // Customers & Credit Tab
+      document.getElementById('add-customer-btn').addEventListener('click', () => openCustModal(null));
+      document.getElementById('quick-add-cust-btn').addEventListener('click', () => openCustModal(null));
+      document.getElementById('cust-modal-close').addEventListener('click', () => closeModal('cust-modal'));
+      document.getElementById('cust-modal-cancel').addEventListener('click', () => closeModal('cust-modal'));
+      document.getElementById('cust-form').addEventListener('submit', e => {
+        e.preventDefault();
+        const id = document.getElementById('cust-id').value;
+        const name = document.getElementById('cust-name').value.trim();
+        const phone = document.getElementById('cust-phone').value.trim();
+        const opening = Number(document.getElementById('cust-opening').value) || 0;
+        const notes = document.getElementById('cust-notes').value.trim();
+        if (id) {
+          const c = state.customers.find(x => x.id === id);
+          if (c) { c.name = name; c.phone = phone; c.opening = opening; c.notes = notes; }
+          showToast('تم تعديل العميل.');
+        } else {
+          const nid = 'CUST-' + Date.now();
+          state.customers.unshift({ id: nid, name, phone, opening, notes, createdAt: new Date().toISOString() });
+          saveState(); closeModal('cust-modal'); renderAll();
+          document.getElementById('tx-customer').value = nid;
+          showToast('تمت إضافة العميل.');
+          return;
+        }
+        saveState(); closeModal('cust-modal'); renderAll();
+      });
+
+      document.getElementById('credit-search').addEventListener('input', () => { renderCreditTab(computeTotals()); if (window.lucide) lucide.createIcons(); });
+      document.getElementById('credit-filter').addEventListener('change', () => { renderCreditTab(computeTotals()); if (window.lucide) lucide.createIcons(); });
+      document.getElementById('credit-list').addEventListener('click', e => {
+        const ob = e.target.closest('.open-cust-btn');
+        if (ob) { activeCustomerId = ob.dataset.openCust; renderCreditTab(computeTotals()); if (window.lucide) lucide.createIcons(); return; }
+        const cb = e.target.closest('.collect-cust-btn');
+        if (cb) { openCollectModal(cb.dataset.collectCust); return; }
+        const eb = e.target.closest('.edit-cust-btn');
+        if (eb) { openCustModal(state.customers.find(x => x.id === eb.dataset.editCust)); return; }
+        const db = e.target.closest('.del-cust-btn');
+        if (db) {
+          openConfirm('حذف العميل', 'هل تريد حذف هذا الحساب؟', () => {
+            state.customers = state.customers.filter(x => x.id !== db.dataset.delCust);
+            saveState(); renderAll(); showToast('تم حذف العميل.', 'info');
+          });
+        }
+      });
+
+      document.getElementById('back-to-customers-btn').addEventListener('click', () => { activeCustomerId = null; renderCreditTab(computeTotals()); if (window.lucide) lucide.createIcons(); });
+      document.getElementById('ledger-collect-btn').addEventListener('click', () => { if (activeCustomerId) openCollectModal(activeCustomerId); });
+      document.getElementById('ledger-new-credit-btn').addEventListener('click', () => {
+        const cid = activeCustomerId;
+        document.querySelector('.nav-tab[data-tab="dashboard"]').click();
+        setTxType('تحويل آجل');
+        renderCustomerSelect();
+        if (cid) document.getElementById('tx-customer').value = cid;
+        document.getElementById('tx-amount').focus();
+      });
+      document.getElementById('ledger-tbody').addEventListener('click', e => {
+        const b = e.target.closest('.ledger-del-btn');
+        if (!b) return;
+        const { ledgerKind, ledgerId } = b.dataset;
+        openConfirm('حذف الحركة', 'سيتم حذف هذه الحركة وتحديث الكاش والرصيد.', () => {
+          if (ledgerKind === 'pay') state.customerPayments = state.customerPayments.filter(p => p.id !== ledgerId);
+          else {
+            state.transactions = state.transactions.filter(t => t.id !== ledgerId);
+            state.customerPayments = state.customerPayments.filter(p => p.sourceTxId !== ledgerId);
+          }
+          saveState(); renderAll(); showToast('تم الحذف.', 'info');
+        });
+      });
+
+      document.getElementById('collect-close').addEventListener('click', () => closeModal('collect-modal'));
+      document.getElementById('collect-cancel').addEventListener('click', () => closeModal('collect-modal'));
+      document.getElementById('collect-full-btn').addEventListener('click', () => {
+        document.getElementById('collect-amount').value = Math.max(0, computeCustomerStats(document.getElementById('collect-cust-id').value).balance);
+      });
+      document.getElementById('collect-form').addEventListener('submit', e => {
+        e.preventDefault();
+        const cid = document.getElementById('collect-cust-id').value;
+        const amt = Number(document.getElementById('collect-amount').value);
+        if (!amt || amt <= 0) return;
+        state.customerPayments.push({ id: 'PAY-' + Date.now(), customerId: cid, amount: amt, date: new Date().toISOString(), notes: document.getElementById('collect-notes').value.trim() || 'دفعة كاش' });
+        saveState(); closeModal('collect-modal'); renderAll(); showToast(`تم تحصيل ${fmtMoney(amt)} وإضافتها للكاش.`);
+      });
+
+      // Closing Tab
+      document.getElementById('denom-grid').addEventListener('input', () => {
+        let sum = 0, any = false;
+        document.querySelectorAll('.denom-input').forEach(i => { if (i.value !== '') any = true; sum += (Number(i.value) || 0) * Number(i.dataset.denom); });
+        document.getElementById('actual-cash-input').value = any ? sum : '';
+        renderClosingPanel(computeTotals());
+      });
+      document.getElementById('clear-denom-btn').addEventListener('click', () => {
+        document.querySelectorAll('.denom-input').forEach(i => i.value = '');
+        document.getElementById('actual-cash-input').value = '';
+        renderClosingPanel(computeTotals());
+      });
+      document.getElementById('actual-cash-input').addEventListener('input', () => renderClosingPanel(computeTotals()));
+      document.getElementById('save-closing-btn').addEventListener('click', () => {
+        const raw = document.getElementById('actual-cash-input').value;
+        if (raw === '') { showToast('أدخل الكاش الفعلي أولاً.', 'error'); return; }
+        const actual = Number(raw) || 0;
+        const exp = computeTotals().currentCash;
+        state.closings.unshift({ id: 'CL-' + Date.now(), date: new Date().toLocaleString('ar-EG', { dateStyle: 'medium', timeStyle: 'short' }), expected: exp, actual, diff: actual - exp, notes: document.getElementById('close-notes').value.trim() });
+        saveState(); document.getElementById('close-notes').value = ''; renderClosingsHistory(); if (window.lucide) lucide.createIcons();
+        showToast('تم حفظ الجرد.');
+      });
+      document.getElementById('closings-tbody').addEventListener('click', e => {
+        const b = e.target.closest('.del-close-btn');
+        if (!b) return;
+        state.closings = state.closings.filter(c => c.id !== b.dataset.delClose);
+        saveState(); renderClosingsHistory(); if (window.lucide) lucide.createIcons();
+      });
+
+      // Sheets & Exports
+      document.getElementById('save-sheets-url-btn').addEventListener('click', () => {
+        state.sheetsUrl = document.getElementById('sheets-url-input').value.trim();
+        saveState(); updateSyncStatus(); showToast('تم حفظ الرابط.');
+      });
+      document.getElementById('auto-sync-toggle').addEventListener('change', e => { state.autoSync = e.target.checked; saveState(); updateSyncStatus(); });
+      document.getElementById('pull-from-sheets-btn').addEventListener('click', pullFromSheets);
+      document.getElementById('copy-script-btn').addEventListener('click', () => {
+        const txt = document.getElementById('apps-script-code').textContent;
+        if (navigator.clipboard) navigator.clipboard.writeText(txt).then(() => showToast('تم نسخ الكود.'));
+        else { const ta = document.createElement('textarea'); ta.value = txt; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); showToast('تم نسخ الكود.'); }
+      });
+
+      document.getElementById('export-tx-csv').addEventListener('click', () => {
+        const rows = state.transactions.map(tx => {
+          const a = state.accounts.find(x => x.id === tx.accountId);
+          const c = state.customers.find(x => x.id === tx.customerId);
+          return [tx.id, new Date(tx.timestamp).toLocaleString('ar-EG'), tx.type, a ? a.name : '', c ? c.name : '', tx.amount, tx.cashAmount, tx.notes || ''];
+        });
+        downloadCSV('العمليات.csv', ['رقم', 'التاريخ', 'النوع', 'الحساب', 'العميل', 'مبلغ الخط', 'الكاش الفعلي', 'ملاحظات'], rows);
+      });
+      document.getElementById('export-acc-csv').addEventListener('click', () => {
+        downloadCSV('الحسابات.csv', ['الاسم', 'النوع', 'الرقم', 'الافتتاحي', 'الرصيد الحالي'], state.accounts.map(a => [a.name, a.type, a.number, a.opening, computeAccountStats(a.id).balance]));
+      });
+      document.getElementById('export-credit-csv').addEventListener('click', () => {
+        downloadCSV('حسابات_العملاء.csv', ['العميل', 'الموبايل', 'الافتتاحي', 'محول آجل', 'إجمالي عليه', 'مسدد', 'متبقي'], state.customers.map(c => { const s = computeCustomerStats(c.id); return [c.name, c.phone || '', s.opening, s.creditSent, s.totalDue, s.totalPaid, s.balance]; }));
+      });
+      document.getElementById('export-close-csv').addEventListener('click', () => {
+        downloadCSV('جرد_اليومية.csv', ['التاريخ', 'المتوقع', 'الفعلي', 'الفرق', 'ملاحظات'], state.closings.map(c => [c.date, c.expected, c.actual, c.diff, c.notes || '']));
+      });
+      document.getElementById('backup-json-btn').addEventListener('click', () => {
+        const url = URL.createObjectURL(new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' }));
+        const a = document.createElement('a'); a.href = url; a.download = 'cashflow_backup.json'; a.click(); URL.revokeObjectURL(url);
+      });
+      document.getElementById('restore-json-input').addEventListener('change', e => {
+        const f = e.target.files[0]; if (!f) return;
+        const r = new FileReader();
+        r.onload = ev => {
+          try {
+            const p = JSON.parse(ev.target.result);
+            if (!Array.isArray(p.accounts)) throw new Error();
+            state = { ...DEFAULT_STATE, ...p };
+            saveState(); renderAll(); showToast('تمت الاستعادة.');
+          } catch { showToast('ملف غير صالح.', 'error'); }
+        };
+        r.readAsText(f); e.target.value = '';
+      });
+      document.getElementById('reset-all-btn').addEventListener('click', () => {
+        openConfirm('مسح العمليات', 'سيتم مسح كل العمليات والدفعات مع بقاء الحسابات والعملاء.', () => {
+          state.transactions = []; state.customerPayments = []; saveState(); renderAll(); showToast('تم مسح العمليات.', 'info');
+        });
+      });
+      document.getElementById('factory-reset-btn').addEventListener('click', () => {
+        openConfirm(
+          'Reset كامل للداشبورد',
+          'سيتم مسح كل العمليات والعملاء والدفعات وسجل الجرد ورابط الشيت، وتصفير الأرصدة الافتتاحية للكاش والخطوط. يُنصح بتحميل نسخة احتياطية أولاً.',
+          () => {
+            activeCustomerId = null;
+            cashManuallyEdited = false;
+            state = {
+              openingCash: 0,
+              accounts: DEFAULT_STATE.accounts.map(a => ({ ...a, opening: 0 })),
+              transactions: [],
+              customers: [],
+              customerPayments: [],
+              closings: [],
+              sheetsUrl: '',
+              autoSync: false
+            };
+            saveState();
+            renderAll();
+            showToast('تم عمل Reset كامل وتصفير جميع البيانات.', 'info');
+          }
+        );
+      });
+
+      // Confirm Modal
+      document.getElementById('confirm-cancel-btn').addEventListener('click', () => closeModal('confirm-modal'));
+      document.getElementById('confirm-ok-btn').addEventListener('click', () => {
+        const cb = confirmCallback; closeModal('confirm-modal'); if (cb) cb();
+      });
+    }
+
+    buildDenomGrid();
+    bindEvents();
+    renderAll();
+  </script>
+</body>
+</html>
