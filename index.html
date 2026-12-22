@@ -618,60 +618,201 @@
             <div class="flex flex-wrap items-center justify-between gap-2">
               <label class="inline-flex items-center gap-2 text-xs font-semibold cursor-pointer">
                 <input type="checkbox" id="auto-sync-toggle" />
-                إرسال كل عملية جديدة تلقائياً
+                مزامنة تلقائية كاملة مع الشيت عند أي تعديل
               </label>
-              <button type="button" id="pull-from-sheets-btn" class="px-3.5 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold">سحب من الشيت</button>
+              <div class="flex flex-wrap gap-2">
+                <button type="button" id="push-to-sheets-btn" class="px-3.5 py-1.5 rounded-xl bg-indigo-600 text-white text-xs font-bold">رفع للشيت الآن</button>
+                <button type="button" id="pull-from-sheets-btn" class="px-3.5 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold">سحب من الشيت</button>
+              </div>
             </div>
             <p id="sheets-sync-status" class="text-[11px] font-semibold text-slate-500">الحالة: غير مربوط حالياً.</p>
           </div>
-          <pre id="apps-script-code" dir="ltr" class="bg-slate-900 text-emerald-300 text-[11px] p-4 rounded-xl overflow-x-auto leading-relaxed max-h-56">const SHEET_ID = '10_HAdp8OJsf4bUDJT5uhUPC6uvjO0wdyDgW0bDk9wQI';
-
-function doGet() {
-  const ss = SpreadsheetApp.openById(SHEET_ID);
+          <pre id="apps-script-code" dir="ltr" class="bg-slate-900 text-emerald-300 text-[11px] p-4 rounded-xl overflow-x-auto leading-relaxed max-h-56">function doGet() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
   const openingCash = Number(ss.getSheetByName('الملخص').getRange('C4').getValue()) || 0;
-  const accRows = ss.getSheetByName('الحسابات').getDataRange().getValues().slice(1);
-  const accounts = accRows.filter(r => r[0] && r[0] !== 'الإجمالي' && r[1]).map(r => ({
-    id: String(r[0]), name: String(r[1]), type: String(r[2] || 'محفظة إلكترونية'),
-    number: String(r[3] || ''), opening: Number(r[4]) || 0
+
+  const accSheet = ss.getSheetByName('الحسابات');
+  const accRows = accSheet.getDataRange().getValues().slice(1);
+  const accounts = accRows.filter(r => r[0] && String(r[0]) !== 'الإجمالي' && r[1]).map(r => ({
+    id: String(r[0]),
+    name: String(r[1]),
+    type: String(r[2] || 'محفظة إلكترونية'),
+    number: String(r[3] || ''),
+    opening: Number(r[4]) || 0
   }));
-  const txRows = ss.getSheetByName('العمليات').getDataRange().getValues().slice(1);
+
+  const custSheet = ss.getSheetByName('حسابات_العملاء');
+  const customers = custSheet ? custSheet.getRange('A2:H101').getValues()
+    .filter(r => r[0] && r[1])
+    .map(r => ({
+      id: String(r[0]),
+      name: String(r[1]),
+      phone: String(r[2] || ''),
+      opening: Number(r[3]) || 0,
+      notes: String(r[7] || '')
+    })) : [];
+
+  const txSheet = ss.getSheetByName('العمليات');
+  const txRows = txSheet.getRange('A2:J20001').getValues();
   const transactions = txRows.filter(r => r[2] && r[3] && Number(r[5]) > 0).map((r, i) => {
     const acc = accounts.find(a => a.name === String(r[3]));
+    const cust = customers.find(c => c.name === String(r[4]));
+    const rawNote = String(r[9] || '');
+    const expMatch = rawNote.match(/\[مصاريف:\s*([\d.]+)\]/);
     return {
       id: String(r[0] || ('TX-' + (i + 2))),
       timestamp: r[1] ? new Date(r[1]).toISOString() : new Date().toISOString(),
       type: String(r[2]),
       accountId: acc ? acc.id : String(r[3]),
+      customerId: cust ? cust.id : '',
       customerName: String(r[4] || ''),
       amount: Number(r[5]) || 0,
       cashAmount: Number(r[6]) || 0,
-      notes: String(r[9] || '')
+      expense: expMatch ? Number(expMatch[1]) || 0 : 0,
+      notes: rawNote.replace(/\s*\[مصاريف:\s*[\d.]+\]/, '').trim()
     };
   }).reverse();
-  return ContentService.createTextOutput(JSON.stringify({ ok: true, openingCash, accounts, transactions }))
-    .setMimeType(ContentService.MimeType.JSON);
+
+  const closeSheet = ss.getSheetByName('جرد_اليومية');
+  const closings = closeSheet ? closeSheet.getRange('A2:I50').getValues()
+    .filter(r => r[0])
+    .map((r, i) => ({
+      id: 'CL-' + (i + 2),
+      date: r[0] instanceof Date ? Utilities.formatDate(r[0], ss.getSpreadsheetTimeZone(), 'yyyy-MM-dd') : String(r[0]),
+      opening: Number(r[1]) || 0,
+      cashIn: Number(r[2]) || 0,
+      cashOut: Number(r[3]) || 0,
+      expected: Number(r[4]) || 0,
+      actual: Number(r[5]) || 0,
+      diff: Number(r[6]) || 0,
+      status: String(r[7] || ''),
+      notes: String(r[8] || '')
+    })).reverse() : [];
+
+  return ContentService.createTextOutput(JSON.stringify({
+    ok: true, openingCash, accounts, transactions, customers, closings
+  })).setMimeType(ContentService.MimeType.JSON);
 }
 
 function doPost(e) {
-  const data = JSON.parse(e.postData.contents);
-  const ss = SpreadsheetApp.openById(SHEET_ID);
-  const sheet = ss.getSheetByName('العمليات');
-  const idx = sheet.getRange('C2:C20001').getValues().findIndex(r => !r[0]);
-  const row = idx === -1 ? sheet.getLastRow() + 1 : idx + 2;
-  const lineAmt = Number(data.amount) || 0;
-  const cashAmt = Number(data.cashAmount) || 0;
-  sheet.getRange(row, 1, 1, 7).setValues([[
-    data.id || ('TX-' + row),
-    data.timestamp ? new Date(data.timestamp) : new Date(),
-    data.type,
-    data.accountName || '',
-    data.customerName || '',
-    lineAmt,
-    cashAmt
-  ]]);
-  sheet.getRange(row, 10).setValue(data.notes || '');
-  return ContentService.createTextOutput(JSON.stringify({ ok: true, row }))
-    .setMimeType(ContentService.MimeType.JSON);
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const data = JSON.parse(e.postData.contents);
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+
+    if (data.action === 'sync_all') {
+      // 1. الكاش الافتتاحي
+      if (typeof data.openingCash === 'number') {
+        ss.getSheetByName('الملخص').getRange('C4').setValue(data.openingCash);
+      }
+
+      // 2. الحسابات (مع الحفاظ على صف الإجمالي والمعادلات)
+      if (Array.isArray(data.accounts)) {
+        const accSheet = ss.getSheetByName('الحسابات');
+        const colA = accSheet.getRange('A1:A' + Math.max(accSheet.getLastRow(), 2)).getValues().map(r => String(r[0]));
+        let totalRow = colA.indexOf('الإجمالي') + 1;
+        if (totalRow < 2) totalRow = Math.max(accSheet.getLastRow() + 1, 2);
+        const currentSlots = totalRow - 2;
+        const needed = data.accounts.length;
+
+        if (needed > currentSlots) {
+          accSheet.insertRowsBefore(totalRow, needed - currentSlots);
+          totalRow += (needed - currentSlots);
+        } else if (needed < currentSlots && currentSlots > 0) {
+          accSheet.deleteRows(2 + needed, currentSlots - needed);
+          totalRow -= (currentSlots - needed);
+        }
+
+        if (needed > 0) {
+          const accVals = data.accounts.map(a => [a.id || '', a.name || '', a.type || 'محفظة إلكترونية', a.number || '', Number(a.opening) || 0]);
+          accSheet.getRange(2, 1, needed, 5).setValues(accVals);
+          const fFormulas = [], gFormulas = [], hFormulas = [], notesVals = [];
+          for (let i = 0; i < needed; i++) {
+            const r = 2 + i;
+            fFormulas.push([`=SUMIFS('العمليات'!$F$2:$F$20001,'العمليات'!$D$2:$D$20001,B${r},'العمليات'!$C$2:$C$20001,"استلام")`]);
+            gFormulas.push([`=SUMIFS('العمليات'!$F$2:$F$20001,'العمليات'!$D$2:$D$20001,B${r},'العمليات'!$C$2:$C$20001,"تحويل كاش")+SUMIFS('العمليات'!$F$2:$F$20001,'العمليات'!$D$2:$D$20001,B${r},'العمليات'!$C$2:$C$20001,"تحويل آجل")`]);
+            hFormulas.push([`=E${r}+F${r}-G${r}`]);
+            notesVals.push(['محدّث من الداشبورد']);
+          }
+          accSheet.getRange(2, 6, needed, 1).setFormulas(fFormulas);
+          accSheet.getRange(2, 7, needed, 1).setFormulas(gFormulas);
+          accSheet.getRange(2, 8, needed, 1).setFormulas(hFormulas);
+          accSheet.getRange(2, 9, needed, 1).setValues(notesVals);
+        }
+        const endRow = Math.max(1 + needed, 2);
+        accSheet.getRange(totalRow, 5, 1, 4).setFormulas([[
+          `=SUM(E2:E${endRow})`, `=SUM(F2:F${endRow})`, `=SUM(G2:G${endRow})`, `=SUM(H2:H${endRow})`
+        ]]);
+      }
+
+      // 3. العمليات (مسح صفوف الإدخال فقط مع الحفاظ على المعادلات في H و I)
+      if (Array.isArray(data.transactions)) {
+        const txSheet = ss.getSheetByName('العمليات');
+        txSheet.getRange('A2:G20001').clearContent();
+        txSheet.getRange('J2:J20001').clearContent();
+        const txs = data.transactions.slice(0, 20000);
+        if (txs.length > 0) {
+          const rowsAG = txs.map(t => [
+            t.id || '',
+            t.timestamp ? new Date(t.timestamp) : new Date(),
+            t.type || '',
+            t.accountName || '',
+            t.customerName || '',
+            Number(t.amount) || 0,
+            Number(t.cashAmount) || 0
+          ]);
+          const rowsJ = txs.map(t => [t.notes || '']);
+          txSheet.getRange(2, 1, txs.length, 7).setValues(rowsAG);
+          txSheet.getRange(2, 10, txs.length, 1).setValues(rowsJ);
+        }
+      }
+
+      // 4. حسابات العملاء (مع الحفاظ على المعادلات في E و G)
+      if (Array.isArray(data.customers)) {
+        const custSheet = ss.getSheetByName('حسابات_العملاء');
+        if (custSheet) {
+          custSheet.getRange('A2:D101').clearContent();
+          custSheet.getRange('F2:F101').clearContent();
+          custSheet.getRange('H2:H101').clearContent();
+          const custs = data.customers.slice(0, 100);
+          if (custs.length > 0) {
+            custSheet.getRange(2, 1, custs.length, 4).setValues(custs.map(c => [
+              c.id || '', c.name || '', c.phone || '', Number(c.opening) || 0
+            ]));
+            custSheet.getRange(2, 6, custs.length, 1).setValues(custs.map(c => [Number(c.totalPaid) || 0]));
+            custSheet.getRange(2, 8, custs.length, 1).setValues(custs.map(c => [c.notes || '']));
+          }
+        }
+      }
+
+      // 5. جرد اليومية (مع الحفاظ على المعادلات في E و G)
+      if (Array.isArray(data.closings)) {
+        const closeSheet = ss.getSheetByName('جرد_اليومية');
+        if (closeSheet) {
+          closeSheet.getRange('A2:D50').clearContent();
+          closeSheet.getRange('F2:F50').clearContent();
+          closeSheet.getRange('H2:I50').clearContent();
+          const cls = data.closings.slice(0, 49);
+          if (cls.length > 0) {
+            closeSheet.getRange(2, 1, cls.length, 4).setValues(cls.map(c => [
+              c.date || '', Number(c.opening) || 0, Number(c.cashIn) || 0, Number(c.cashOut) || 0
+            ]));
+            closeSheet.getRange(2, 6, cls.length, 1).setValues(cls.map(c => [Number(c.actual) || 0]));
+            closeSheet.getRange(2, 8, cls.length, 2).setValues(cls.map(c => [c.status || '', c.notes || '']));
+          }
+        }
+      }
+
+      return ContentService.createTextOutput(JSON.stringify({ ok: true, synced: true }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
+    return ContentService.createTextOutput(JSON.stringify({ ok: false, error: 'Unknown action' }))
+      .setMimeType(ContentService.MimeType.JSON);
+  } finally {
+    lock.releaseLock();
+  }
 }</pre>
         </div>
       </div>
@@ -730,8 +871,12 @@ function doPost(e) {
       return JSON.parse(JSON.stringify(DEFAULT_STATE));
     }
 
-    function saveState() {
+    let syncTimer = null;
+    function saveState(skipSync = false) {
       try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
+      if (!skipSync && state.autoSync && state.sheetsUrl) {
+        scheduleFullSync();
+      }
     }
 
     function fmtMoney(n) {
@@ -1293,8 +1438,80 @@ function doPost(e) {
     function updateSyncStatus(txt, cls) {
       const el = document.getElementById('sheets-sync-status');
       if (txt) { el.textContent = txt; el.className = `text-[11px] font-semibold ${cls || 'text-slate-600'}`; return; }
-      el.textContent = state.sheetsUrl ? (state.autoSync ? 'مربوط مع Google Sheets (إرسال تلقائي مفعّل ✓)' : 'الرابط محفوظ — اضغط سحب من الشيت للمزامنة.') : 'الحالة: غير مربوط حالياً.';
+      el.textContent = state.sheetsUrl ? (state.autoSync ? 'مربوط مع Google Sheets (مزامنة تلقائية كاملة مفعّلة ✓)' : 'الرابط محفوظ — استخدم أزرار الرفع أو السحب للمزامنة.') : 'الحالة: غير مربوط حالياً.';
       el.className = `text-[11px] font-semibold ${state.sheetsUrl ? 'text-emerald-700' : 'text-slate-500'}`;
+    }
+
+    function buildSyncPayload() {
+      const txChrono = [...state.transactions].reverse().map(tx => {
+        const acc = state.accounts.find(a => a.id === tx.accountId);
+        const cust = state.customers.find(c => c.id === tx.customerId);
+        const expTag = (tx.expense && tx.expense > 0) ? ` [مصاريف: ${tx.expense}]` : '';
+        return {
+          id: tx.id,
+          timestamp: tx.timestamp,
+          type: tx.type,
+          accountName: acc ? acc.name : '',
+          customerName: cust ? cust.name : (tx.customerName || ''),
+          amount: Number(tx.amount) || 0,
+          cashAmount: Number(tx.cashAmount) || 0,
+          notes: ((tx.notes || '') + expTag).trim()
+        };
+      });
+      const customersPayload = state.customers.map(c => {
+        const st = computeCustomerStats(c.id);
+        return {
+          id: c.id,
+          name: c.name,
+          phone: c.phone || '',
+          opening: Number(c.opening) || 0,
+          totalPaid: Number(st.totalPaid) || 0,
+          notes: c.notes || ''
+        };
+      });
+      return {
+        action: 'sync_all',
+        openingCash: Number(state.openingCash) || 0,
+        accounts: state.accounts.map(a => ({
+          id: a.id, name: a.name, type: a.type, number: a.number || '', opening: Number(a.opening) || 0
+        })),
+        transactions: txChrono,
+        customers: customersPayload,
+        closings: state.closings.slice(0, 49).map(c => ({
+          date: c.date,
+          opening: Number(c.opening) || 0,
+          cashIn: Number(c.cashIn) || 0,
+          cashOut: Number(c.cashOut) || 0,
+          actual: Number(c.actual) || 0,
+          status: c.diff === 0 ? 'مطابق' : (c.diff > 0 ? 'زيادة' : 'عجز'),
+          notes: c.notes || ''
+        }))
+      };
+    }
+
+    function scheduleFullSync() {
+      if (syncTimer) clearTimeout(syncTimer);
+      updateSyncStatus('جاري مزامنة التغييرات مع الشيت...', 'text-indigo-600');
+      syncTimer = setTimeout(() => { pushAllToSheets(false); }, 450);
+    }
+
+    async function pushAllToSheets(manual = true) {
+      if (!state.sheetsUrl) { if (manual) showToast('احفظ رابط Web App أولاً.', 'error'); return; }
+      updateSyncStatus('جاري رفع كل البيانات للشيت...', 'text-indigo-600');
+      try {
+        await fetch(state.sheetsUrl, {
+          method: 'POST',
+          mode: 'no-cors',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify(buildSyncPayload())
+        });
+        const t = new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        updateSyncStatus(`تمت المزامنة الكاملة مع الشيت ✓ (${t})`, 'text-emerald-700');
+        if (manual) showToast('تم رفع كل التغييرات للشيت.');
+      } catch {
+        updateSyncStatus('تعذر إرسال التغييرات للشيت — تأكد من الإنترنت وصلاحية Anyone.', 'text-rose-600');
+        if (manual) showToast('تعذر الاتصال بالشيت.', 'error');
+      }
     }
 
     async function pullFromSheets() {
@@ -1306,26 +1523,17 @@ function doPost(e) {
         if (!data || !data.ok) throw new Error();
         if (typeof data.openingCash === 'number') state.openingCash = data.openingCash;
         if (Array.isArray(data.accounts) && data.accounts.length) state.accounts = data.accounts;
+        if (Array.isArray(data.customers) && data.customers.length) state.customers = data.customers;
         if (Array.isArray(data.transactions)) state.transactions = data.transactions;
-        saveState(); renderAll();
-        updateSyncStatus('تمت المزامنة بنجاح ✓', 'text-emerald-700');
+        if (Array.isArray(data.closings)) state.closings = data.closings;
+        saveState(true); renderAll();
+        const t = new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+        updateSyncStatus(`تم السحب من الشيت بنجاح ✓ (${t})`, 'text-emerald-700');
         showToast('تم سحب البيانات من الشيت.');
       } catch {
-        updateSyncStatus('تعذر الاتصال بالشيت — افتح الملف محلياً بالمتصفح أو تأكد من صلاحية Anyone.', 'text-rose-600');
+        updateSyncStatus('تعذر الاتصال بالشيت — تأكد من رابط /exec وصلاحية Anyone.', 'text-rose-600');
         showToast('تعذر الاتصال بالشيت.', 'error');
       }
-    }
-
-    async function pushTx(tx) {
-      try {
-        const acc = state.accounts.find(a => a.id === tx.accountId);
-        const cust = state.customers.find(c => c.id === tx.customerId);
-        await fetch(state.sheetsUrl, {
-          method: 'POST', mode: 'no-cors',
-          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify({ id: tx.id, timestamp: tx.timestamp, type: tx.type, accountName: acc ? acc.name : '', customerName: cust ? cust.name : '', amount: tx.amount, cashAmount: tx.cashAmount, notes: tx.notes || '' })
-        });
-      } catch {}
     }
 
     function openCustModal(c) {
@@ -1446,7 +1654,6 @@ function doPost(e) {
         cashManuallyEdited = (type === 'تحويل آجل');
         renderAll();
         showToast(`تم تسجيل ${type} بقيمة ${fmtMoney(amount)}.`);
-        if (state.autoSync && state.sheetsUrl) pushTx(tx);
       });
 
       // Filters & Delete Tx
@@ -1635,9 +1842,10 @@ function doPost(e) {
       // Sheets & Exports
       document.getElementById('save-sheets-url-btn').addEventListener('click', () => {
         state.sheetsUrl = document.getElementById('sheets-url-input').value.trim();
-        saveState(); updateSyncStatus(); showToast('تم حفظ الرابط.');
+        saveState(true); updateSyncStatus(); showToast('تم حفظ الرابط.');
       });
-      document.getElementById('auto-sync-toggle').addEventListener('change', e => { state.autoSync = e.target.checked; saveState(); updateSyncStatus(); });
+      document.getElementById('auto-sync-toggle').addEventListener('change', e => { state.autoSync = e.target.checked; saveState(true); updateSyncStatus(); });
+      document.getElementById('push-to-sheets-btn').addEventListener('click', () => pushAllToSheets(true));
       document.getElementById('pull-from-sheets-btn').addEventListener('click', pullFromSheets);
       document.getElementById('copy-script-btn').addEventListener('click', () => {
         const txt = document.getElementById('apps-script-code').textContent;
@@ -1701,9 +1909,10 @@ function doPost(e) {
               sheetsUrl: '',
               autoSync: false
             };
-            saveState();
+            if (syncTimer) { clearTimeout(syncTimer); syncTimer = null; }
+            saveState(true);
             renderAll();
-            showToast('تم عمل Reset كامل وتصفير جميع البيانات.', 'info');
+            showToast('تم عمل Reset كامل للداشبورد فقط دون المساس بالشيت.', 'info');
           }
         );
       });
