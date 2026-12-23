@@ -1900,8 +1900,20 @@ function doPost(e) {
         r.readAsText(f); e.target.value = '';
       });
       document.getElementById('reset-all-btn').addEventListener('click', () => {
-        openConfirm('مسح العمليات', 'سيتم مسح كل العمليات والدفعات مع بقاء الحسابات والعملاء.', () => {
-          state.transactions = []; state.customerPayments = []; saveState(); renderAll(); showToast('تم مسح العمليات.', 'info');
+        openConfirm('مسح العمليات وترحيل الأرصدة', 'سيتم ترحيل الرصيد الحالي لكل حساب والكاش وأرصدة العملاء المتبقية كأرصدة افتتاحية جديدة، ثم مسح سجل العمليات والدفعات.', () => {
+          const curTotals = computeTotals();
+          state.openingCash = Number(curTotals.currentCash.toFixed(2));
+          state.accounts.forEach(a => {
+            a.opening = Number(computeAccountStats(a.id).balance.toFixed(2));
+          });
+          state.customers.forEach(c => {
+            c.opening = Number(computeCustomerStats(c.id).balance.toFixed(2));
+          });
+          state.transactions = [];
+          state.customerPayments = [];
+          saveState();
+          renderAll();
+          showToast('تم ترحيل الأرصدة الحالية كافتتاحية ومسح سجل العمليات.', 'info');
         });
       });
       document.getElementById('factory-reset-btn').addEventListener('click', () => {
