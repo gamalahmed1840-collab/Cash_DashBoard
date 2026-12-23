@@ -668,6 +668,7 @@
       customerName: String(r[4] || ''),
       amount: Number(r[5]) || 0,
       cashAmount: Number(r[6]) || 0,
+      creditMode: (String(r[2]) === 'تحويل آجل' && Number(r[6]) > 0) ? 'receivable' : '',
       expense: expMatch ? Number(expMatch[1]) || 0 : 0,
       notes: rawNote.replace(/\s*\[مصاريف:\s*[\d.]+\]/, '').trim()
     };
@@ -934,7 +935,10 @@ function doPost(e) {
       const opening = Number(cust.opening) || 0;
       let creditSent = 0, totalPaid = 0;
       state.transactions.forEach(tx => {
-        if (tx.type === 'تحويل آجل' && tx.customerId === custId) creditSent += Number(tx.amount) || 0;
+        if (tx.type === 'تحويل آجل' && tx.customerId === custId) {
+          const due = (tx.creditMode === 'receivable') ? (Number(tx.cashAmount) || 0) : (Number(tx.amount) || 0);
+          creditSent += due;
+        }
       });
       state.customerPayments.forEach(p => {
         if (p.customerId === custId) {
@@ -1050,9 +1054,9 @@ function doPost(e) {
     }
 
     function getDefaultCashForType(type, lineAmt) {
-      if (!lineAmt || lineAmt <= 0) return type === 'تحويل آجل' ? '0' : '';
+      if (!lineAmt || lineAmt <= 0) return '';
       if (type === 'استلام') return String(Number(Math.max(0, lineAmt - 10).toFixed(2)));
-      if (type === 'تحويل آجل') return '0';
+      if (type === 'تحويل آجل') return String(Number(lineAmt.toFixed(2)));
       return String(Number((lineAmt + 10).toFixed(2)));
     }
 
@@ -1068,7 +1072,7 @@ function doPost(e) {
       } else if (type === 'تحويل آجل') {
         lbl.className = 'block text-xs font-bold text-amber-800';
         inp.className = 'w-full px-3.5 py-2.5 rounded-xl border-2 border-amber-400 bg-amber-50/60 text-base font-extrabold text-amber-900 tabular-nums focus:outline-none focus:ring-2 focus:ring-amber-500';
-        if (btn) btn.textContent = 'تصفير (0)';
+        if (btn) btn.textContent = 'مطابقة الخط';
       } else {
         lbl.className = 'block text-xs font-bold text-emerald-700';
         inp.className = 'w-full px-3.5 py-2.5 rounded-xl border-2 border-emerald-400 bg-emerald-50/60 text-base font-extrabold text-emerald-900 tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-500';
@@ -1081,14 +1085,14 @@ function doPost(e) {
       const accId = document.getElementById('tx-account').value;
       const amt = Number(document.getElementById('tx-amount').value) || 0;
       const rawCash = document.getElementById('tx-cash-amount').value;
-      const cashVal = rawCash === '' ? (type === 'تحويل آجل' ? 0 : amt) : (Number(rawCash) || 0);
+      const cashVal = rawCash === '' ? amt : (Number(rawCash) || 0);
       const t = computeTotals();
 
       const lbl = document.getElementById('tx-cash-label');
       lbl.textContent = type === 'استلام'
         ? 'الكاش الفعلي اللي خرج من الدرج (ج.م)'
         : type === 'تحويل آجل'
-          ? 'دفعة مقدمة الآن (أو رقم سالب يتسجل كمصاريف بدون خصم من الكاش)'
+          ? 'المبلغ المطلوب كاش منه (يتسجل عليه آجل، ج.م)'
           : 'الكاش الفعلي اللي دخل الدرج (ج.م)';
       applyCashInputTheme(type);
 
@@ -1099,20 +1103,16 @@ function doPost(e) {
         return;
       }
       const nextAcc = type === 'استلام' ? computeAccountStats(accId).balance + amt : computeAccountStats(accId).balance - amt;
-      const effectiveCashDelta = (type === 'تحويل آجل' && cashVal < 0) ? 0 : (type === 'استلام' ? -cashVal : cashVal);
+      const effectiveCashDelta = type === 'تحويل آجل' ? 0 : (type === 'استلام' ? -cashVal : cashVal);
       const nextCash = t.currentCash + effectiveCashDelta;
       document.getElementById('preview-account').textContent = fmtMoney(nextAcc);
       document.getElementById('preview-cash').textContent = fmtMoney(nextCash);
       const diffEl = document.getElementById('preview-diff');
       if (type === 'تحويل آجل') {
-        if (cashVal < 0) {
-          diffEl.textContent = `مصاريف (لا يخصم من الكاش): ${fmtMoney(Math.abs(cashVal))}`;
-          diffEl.className = 'font-extrabold tabular-nums text-purple-700';
-        } else {
-          const rem = Math.max(0, amt - cashVal);
-          diffEl.textContent = `متبقي على العميل: ${fmtMoney(rem)}`;
-          diffEl.className = 'font-extrabold tabular-nums text-amber-700';
-        }
+        const diff = cashVal - amt;
+        const diffTxt = Math.abs(diff) < 0.01 ? '' : ` (${fmtSigned(diff)})`;
+        diffEl.textContent = `يتسجل عليه: ${fmtMoney(Math.max(0, cashVal))}${diffTxt}`;
+        diffEl.className = 'font-extrabold tabular-nums text-amber-700';
       } else {
         const diff = cashVal - amt;
         diffEl.textContent = Math.abs(diff) < 0.01 ? 'متساوي (0)' : `${fmtSigned(diff)} ج.م`;
@@ -1304,7 +1304,9 @@ function doPost(e) {
       state.transactions.forEach(tx => {
         if (tx.type === 'تحويل آجل' && tx.customerId === custId) {
           const acc = state.accounts.find(a => a.id === tx.accountId);
-          entries.push({ kind: 'tx', id: tx.id, date: tx.timestamp, label: 'تحويل آجل', details: `${acc ? acc.name : 'حساب'}${tx.notes ? ' — ' + tx.notes : ''}`, debit: Number(tx.amount) || 0, credit: 0 });
+          const debitAmt = (tx.creditMode === 'receivable') ? (Number(tx.cashAmount) || 0) : (Number(tx.amount) || 0);
+          const extraNote = (tx.creditMode === 'receivable' && Math.abs((Number(tx.cashAmount) || 0) - (Number(tx.amount) || 0)) > 0.01) ? ` (خط: ${fmtMoney(tx.amount)})` : '';
+          entries.push({ kind: 'tx', id: tx.id, date: tx.timestamp, label: 'تحويل آجل', details: `${acc ? acc.name : 'حساب'}${extraNote}${tx.notes ? ' — ' + tx.notes : ''}`, debit: debitAmt, credit: 0 });
         }
       });
       state.customerPayments.forEach(p => {
@@ -1576,8 +1578,8 @@ function doPost(e) {
       } else if (type === 'تحويل آجل') {
         document.getElementById('type-credit-btn').className = 'tx-type-btn p-2.5 rounded-xl border-2 border-amber-500 bg-amber-50 text-amber-800 text-center transition';
         wrap.classList.remove('hidden'); custSel.required = true;
-        cashManuallyEdited = true;
-        document.getElementById('tx-cash-amount').value = '0';
+        cashManuallyEdited = false;
+        document.getElementById('tx-cash-amount').value = getDefaultCashForType('تحويل آجل', Number(document.getElementById('tx-amount').value));
       } else {
         document.getElementById('type-send-btn').className = 'tx-type-btn p-2.5 rounded-xl border-2 border-emerald-600 bg-emerald-50 text-emerald-700 text-center transition';
         wrap.classList.add('hidden'); custSel.required = false;
@@ -1615,7 +1617,7 @@ function doPost(e) {
       document.getElementById('tx-cash-amount').addEventListener('input', () => { cashManuallyEdited = true; updateTxPreview(); });
       document.getElementById('match-cash-btn').addEventListener('click', () => {
         const type = document.getElementById('tx-type').value;
-        cashManuallyEdited = (type === 'تحويل آجل');
+        cashManuallyEdited = false;
         document.getElementById('tx-cash-amount').value = getDefaultCashForType(type, Number(document.getElementById('tx-amount').value));
         updateTxPreview();
       });
@@ -1628,7 +1630,7 @@ function doPost(e) {
         const accountId = document.getElementById('tx-account').value;
         const amount = Number(document.getElementById('tx-amount').value);
         const rawCash = document.getElementById('tx-cash-amount').value;
-        const cashAmount = rawCash === '' ? (type === 'تحويل آجل' ? 0 : amount) : Number(rawCash);
+        const cashAmount = rawCash === '' ? amount : Number(rawCash);
         const notes = document.getElementById('tx-notes').value.trim();
 
         if (!accountId || !amount || amount <= 0) { showToast('أدخل الحساب والمبلغ بشكل صحيح.', 'error'); return; }
@@ -1638,22 +1640,32 @@ function doPost(e) {
           const cust = state.customers.find(c => c.id === customerId);
           if (!cust) { showToast('اختر عميل أو اضغط «+ عميل جديد».', 'error'); return; }
           customerName = cust.name;
+          if (cashAmount < 0) { showToast('أدخل المبلغ المطلوب من العميل (0 أو أكبر).', 'error'); return; }
         }
-        const isCreditExpense = (type === 'تحويل آجل' && cashAmount < 0);
-        const savedExpense = isCreditExpense ? Math.abs(cashAmount) : 0;
-        const savedCashAmt = isCreditExpense ? 0 : cashAmount;
-        const tx = { id: 'TX-' + Date.now(), timestamp: new Date().toISOString(), type, accountId, amount, cashAmount: savedCashAmt, expense: savedExpense, customerId, customerName, notes };
+        const tx = {
+          id: 'TX-' + Date.now(),
+          timestamp: new Date().toISOString(),
+          type,
+          accountId,
+          amount,
+          cashAmount,
+          expense: 0,
+          creditMode: type === 'تحويل آجل' ? 'receivable' : '',
+          customerId,
+          customerName,
+          notes
+        };
         state.transactions.unshift(tx);
-        if (type === 'تحويل آجل' && savedCashAmt > 0) {
-          state.customerPayments.push({ id: 'PAY-' + Date.now(), customerId, amount: savedCashAmt, date: tx.timestamp, notes: 'دفعة مقدمة', sourceTxId: tx.id });
-        }
         saveState();
         document.getElementById('tx-amount').value = '';
-        document.getElementById('tx-cash-amount').value = type === 'تحويل آجل' ? '0' : '';
+        document.getElementById('tx-cash-amount').value = '';
         document.getElementById('tx-notes').value = '';
-        cashManuallyEdited = (type === 'تحويل آجل');
+        cashManuallyEdited = false;
         renderAll();
-        showToast(`تم تسجيل ${type} بقيمة ${fmtMoney(amount)}.`);
+        const toastMsg = type === 'تحويل آجل'
+          ? `تم تسجيل تحويل آجل (${fmtMoney(amount)} خط) — على العميل: ${fmtMoney(cashAmount)}.`
+          : `تم تسجيل ${type} بقيمة ${fmtMoney(amount)}.`;
+        showToast(toastMsg);
       });
 
       // Filters & Delete Tx
