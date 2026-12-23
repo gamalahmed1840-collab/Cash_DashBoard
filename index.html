@@ -632,47 +632,81 @@
   const openingCash = Number(ss.getSheetByName('الملخص').getRange('C4').getValue()) || 0;
 
   const accSheet = ss.getSheetByName('الحسابات');
-  const accRows = accSheet.getDataRange().getValues().slice(1);
-  const accounts = accRows.filter(r => r[0] && String(r[0]) !== 'الإجمالي' && r[1]).map(r => ({
-    id: String(r[0]),
-    name: String(r[1]),
-    type: String(r[2] || 'محفظة إلكترونية'),
-    number: String(r[3] || ''),
-    opening: Number(r[4]) || 0
-  }));
+  const accRows = accSheet ? accSheet.getDataRange().getValues().slice(1) : [];
+  const normalizeAccType = (rawType, rawName) => {
+    const t = String(rawType || '').trim();
+    const n = String(rawName || '').trim();
+    if (t.includes('انستا') || n.includes('انستا') || n.toLowerCase().includes('insta')) return 'انستا باي';
+    if (t.includes('فوري') || t.includes('ماكين') || t.includes('مكن') || n.includes('فوري') || n.includes('ماكين')) return 'ماكينة فوري';
+    return t || 'محفظة إلكترونية';
+  };
+  const accounts = accRows
+    .filter(r => {
+      const id = String(r[0] || '').trim();
+      const name = String(r[1] || '').trim();
+      return name !== '' && id !== 'الإجمالي' && name !== 'الإجمالي';
+    })
+    .map((r, i) => {
+      const name = String(r[1]).trim();
+      const id = String(r[0] || ('ACC-' + (i + 2))).trim();
+      return {
+        id,
+        name,
+        type: normalizeAccType(r[2], name),
+        number: String(r[3] || '').trim(),
+        opening: Number(r[4]) || 0
+      };
+    });
 
   const custSheet = ss.getSheetByName('حسابات_العملاء');
   const customers = custSheet ? custSheet.getRange('A2:H101').getValues()
-    .filter(r => r[0] && r[1])
-    .map(r => ({
-      id: String(r[0]),
-      name: String(r[1]),
-      phone: String(r[2] || ''),
+    .filter(r => r[1] && String(r[1]).trim() !== '' && String(r[0]).trim() !== 'الإجمالي')
+    .map((r, i) => ({
+      id: String(r[0] || ('CUST-' + (i + 2))).trim(),
+      name: String(r[1]).trim(),
+      phone: String(r[2] || '').trim(),
       opening: Number(r[3]) || 0,
-      notes: String(r[7] || '')
+      totalPaid: Number(r[5]) || 0,
+      notes: String(r[7] || '').trim()
     })) : [];
 
   const txSheet = ss.getSheetByName('العمليات');
   const txRows = txSheet.getRange('A2:J20001').getValues();
   const transactions = txRows.filter(r => r[2] && r[3] && Number(r[5]) > 0).map((r, i) => {
-    const acc = accounts.find(a => a.name === String(r[3]));
-    const cust = customers.find(c => c.name === String(r[4]));
+    const accName = String(r[3]).trim();
+    const custName = String(r[4] || '').trim();
+    const acc = accounts.find(a => a.name.trim() === accName);
+    let cust = custName ? customers.find(c => c.name === custName) : null;
+    if (!cust && custName) {
+      cust = { id: 'CUST-AUTO-' + (customers.length + 1), name: custName, phone: '', opening: 0, totalPaid: 0, notes: '' };
+      customers.push(cust);
+    }
     const rawNote = String(r[9] || '');
     const expMatch = rawNote.match(/\[مصاريف:\s*([\d.]+)\]/);
     return {
       id: String(r[0] || ('TX-' + (i + 2))),
       timestamp: r[1] ? new Date(r[1]).toISOString() : new Date().toISOString(),
-      type: String(r[2]),
-      accountId: acc ? acc.id : String(r[3]),
+      type: String(r[2]).trim(),
+      accountId: acc ? acc.id : accName,
       customerId: cust ? cust.id : '',
-      customerName: String(r[4] || ''),
+      customerName: custName,
       amount: Number(r[5]) || 0,
       cashAmount: Number(r[6]) || 0,
-      creditMode: (String(r[2]) === 'تحويل آجل' && Number(r[6]) > 0) ? 'receivable' : '',
+      creditMode: (String(r[2]).trim() === 'تحويل آجل' && Number(r[6]) > 0) ? 'receivable' : '',
       expense: expMatch ? Number(expMatch[1]) || 0 : 0,
       notes: rawNote.replace(/\s*\[مصاريف:\s*[\d.]+\]/, '').trim()
     };
   }).reverse();
+
+  const customerPayments = customers
+    .filter(c => c.totalPaid > 0)
+    .map(c => ({
+      id: 'PAY-SYNC-' + c.id,
+      customerId: c.id,
+      amount: c.totalPaid,
+      date: new Date().toISOString(),
+      notes: 'إجمالي المسدد (مسحوب من الشيت)'
+    }));
 
   const closeSheet = ss.getSheetByName('جرد_اليومية');
   const closings = closeSheet ? closeSheet.getRange('A2:I50').getValues()
@@ -691,7 +725,7 @@
     })).reverse() : [];
 
   return ContentService.createTextOutput(JSON.stringify({
-    ok: true, openingCash, accounts, transactions, customers, closings
+    ok: true, openingCash, accounts, transactions, customers, customerPayments, closings
   })).setMimeType(ContentService.MimeType.JSON);
 }
 
@@ -1524,10 +1558,40 @@ function doPost(e) {
         const data = await res.json();
         if (!data || !data.ok) throw new Error();
         if (typeof data.openingCash === 'number') state.openingCash = data.openingCash;
-        if (Array.isArray(data.accounts) && data.accounts.length) state.accounts = data.accounts;
-        if (Array.isArray(data.customers) && data.customers.length) state.customers = data.customers;
+        if (Array.isArray(data.accounts) && data.accounts.length) {
+          state.accounts = data.accounts.map((a, i) => ({
+            id: String(a.id || ('ACC-' + (i + 2))).trim(),
+            name: String(a.name || '').trim(),
+            type: String(a.type || 'محفظة إلكترونية').trim(),
+            number: String(a.number || '').trim(),
+            opening: Number(a.opening) || 0
+          })).filter(a => a.name);
+        }
+        if (Array.isArray(data.customers)) {
+          state.customers = data.customers.map(c => ({
+            id: c.id,
+            name: c.name,
+            phone: c.phone || '',
+            opening: Number(c.opening) || 0,
+            notes: c.notes || ''
+          }));
+        }
+        if (Array.isArray(data.customerPayments)) {
+          state.customerPayments = data.customerPayments;
+        } else if (Array.isArray(data.customers)) {
+          state.customerPayments = data.customers
+            .filter(c => Number(c.totalPaid) > 0)
+            .map(c => ({
+              id: 'PAY-SYNC-' + c.id,
+              customerId: c.id,
+              amount: Number(c.totalPaid) || 0,
+              date: new Date().toISOString(),
+              notes: 'إجمالي المسدد (مسحوب من الشيت)'
+            }));
+        }
         if (Array.isArray(data.transactions)) state.transactions = data.transactions;
         if (Array.isArray(data.closings)) state.closings = data.closings;
+        activeCustomerId = null;
         saveState(true); renderAll();
         const t = new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
         updateSyncStatus(`تم السحب من الشيت بنجاح ✓ (${t})`, 'text-emerald-700');
