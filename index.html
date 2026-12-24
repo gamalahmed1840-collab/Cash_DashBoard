@@ -181,6 +181,10 @@
           الآجل والعملاء
           <span id="nav-credit-badge" class="hidden text-[10px] font-extrabold px-1.5 py-0.5 rounded-full bg-amber-500 text-white">0</span>
         </button>
+        <button type="button" data-tab="counters" class="nav-tab flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-sm font-bold whitespace-nowrap text-slate-600 hover:bg-slate-100 transition">
+          <i data-lucide="gauge" class="w-4 h-4"></i>
+          العداد
+        </button>
         <button type="button" data-tab="closing" class="nav-tab flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-sm font-bold whitespace-nowrap text-slate-600 hover:bg-slate-100 transition">
           <i data-lucide="calculator" class="w-4 h-4"></i>
           جرد اليومية
@@ -220,7 +224,7 @@
           <p id="kpi-fawry-count" class="text-[11px] text-slate-500 mt-1">0 ماكينات</p>
         </div>
         <div class="bg-slate-900 text-white rounded-2xl p-5">
-          <div class="text-xs font-semibold text-slate-300">إجمالي السيولة (كاش + خطوط)</div>
+          <div class="text-xs font-semibold text-slate-300">إجمالي السيولة (كاش + خطوط + آجل)</div>
           <p id="kpi-total" class="text-2xl font-extrabold mt-2 tabular-nums">0 ج.م</p>
           <p id="kpi-credit-sub" class="text-[11px] text-amber-300 mt-1">آجل عند العملاء: 0 ج.م</p>
         </div>
@@ -681,8 +685,6 @@
       cust = { id: 'CUST-AUTO-' + (customers.length + 1), name: custName, phone: '', opening: 0, totalPaid: 0, notes: '' };
       customers.push(cust);
     }
-    const rawNote = String(r[9] || '');
-    const expMatch = rawNote.match(/\[مصاريف:\s*([\d.]+)\]/);
     return {
       id: String(r[0] || ('TX-' + (i + 2))),
       timestamp: r[1] ? new Date(r[1]).toISOString() : new Date().toISOString(),
@@ -693,8 +695,7 @@
       amount: Number(r[5]) || 0,
       cashAmount: Number(r[6]) || 0,
       creditMode: (String(r[2]).trim() === 'تحويل آجل' && Number(r[6]) > 0) ? 'receivable' : '',
-      expense: expMatch ? Number(expMatch[1]) || 0 : 0,
-      notes: rawNote.replace(/\s*\[مصاريف:\s*[\d.]+\]/, '').trim()
+      notes: String(r[9] || '').trim()
     };
   }).reverse();
 
@@ -724,8 +725,26 @@
       notes: String(r[8] || '')
     })).reverse() : [];
 
+  const cntSheet = ss.getSheetByName('العداد');
+  const volumeCounters = {};
+  let counterResetAt = '';
+  if (cntSheet) {
+    const cntRows = cntSheet.getRange('A2:H101').getValues();
+    counterResetAt = String(cntRows[0] && cntRows[0][7] ? cntRows[0][7] : '').trim();
+    cntRows.forEach(r => {
+      const accId = String(r[0] || '').trim();
+      if (!accId || accId === 'الإجمالي') return;
+      volumeCounters[accId] = {
+        receiveCount: Number(r[2]) || 0,
+        receiveAmt: Number(r[3]) || 0,
+        sendCount: Number(r[4]) || 0,
+        sendAmt: Number(r[5]) || 0
+      };
+    });
+  }
+
   return ContentService.createTextOutput(JSON.stringify({
-    ok: true, openingCash, accounts, transactions, customers, customerPayments, closings
+    ok: true, openingCash, accounts, transactions, customers, customerPayments, closings, volumeCounters, counterResetAt
   })).setMimeType(ContentService.MimeType.JSON);
 }
 
@@ -839,6 +858,38 @@ function doPost(e) {
         }
       }
 
+      // 6. عداد إجمالي العمليات (مع إنشاء التاب تلقائياً إذا لم يكن موجوداً)
+      if (data.volumeCounters && typeof data.volumeCounters === 'object') {
+        let cntSheet = ss.getSheetByName('العداد');
+        if (!cntSheet) {
+          cntSheet = ss.insertSheet('العداد');
+          cntSheet.setRightToLeft(true);
+          cntSheet.getRange('A1:H1').setValues([['معرف الحساب', 'اسم الحساب', 'عدد الاستلام', 'إجمالي الاستلام', 'عدد التحويل', 'إجمالي التحويل', 'إجمالي الحركة', 'آخر تصفير']]);
+        }
+        cntSheet.getRange('A2:F101').clearContent();
+        cntSheet.getRange('H2').clearContent();
+        const accList = Array.isArray(data.accounts) ? data.accounts : [];
+        const rows = accList.slice(0, 100).map(a => {
+          const c = data.volumeCounters[a.id] || { receiveCount: 0, receiveAmt: 0, sendCount: 0, sendAmt: 0 };
+          return [
+            a.id || '',
+            a.name || '',
+            Number(c.receiveCount) || 0,
+            Number(c.receiveAmt) || 0,
+            Number(c.sendCount) || 0,
+            Number(c.sendAmt) || 0
+          ];
+        });
+        if (rows.length > 0) {
+          cntSheet.getRange(2, 1, rows.length, 6).setValues(rows);
+          const gFormulas = rows.map((_, i) => [`=IF(A${2 + i}="","",N(D${2 + i})+N(F${2 + i}))`]);
+          cntSheet.getRange(2, 7, rows.length, 1).setFormulas(gFormulas);
+        }
+        if (data.counterResetAt) {
+          cntSheet.getRange('H2').setValue(String(data.counterResetAt));
+        }
+      }
+
       return ContentService.createTextOutput(JSON.stringify({ ok: true, synced: true }))
         .setMimeType(ContentService.MimeType.JSON);
     }
@@ -852,7 +903,99 @@ function doPost(e) {
         </div>
       </div>
     </section>
+
+    <!-- ==================== TAB: COUNTERS ==================== -->
+    <section id="tab-counters" class="tab-panel hidden space-y-6 fade-in">
+      <div class="bg-white border border-slate-200 rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 class="text-base font-extrabold text-slate-900">عداد إجمالي العمليات لكل حساب</h2>
+          <p id="counter-reset-info" class="text-xs text-slate-500 mt-1">يحسب إجمالي مبالغ وعدد التحويلات والاستلام لكل محفظة وماكينة وحساب انستا باي بشكل مستقل عن مسح العمليات.</p>
+        </div>
+        <button type="button" id="reset-counters-btn" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold transition shadow-sm">
+          <i data-lucide="rotate-ccw" class="w-4 h-4"></i>
+          تصفير العداد فقط
+        </button>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div class="bg-white border border-slate-200 rounded-2xl p-5">
+          <div class="text-xs font-semibold text-slate-500">إجمالي الاستلام (كل الحسابات)</div>
+          <p id="cnt-total-receive" class="text-2xl font-extrabold text-indigo-700 mt-2 tabular-nums">0 ج.م</p>
+          <p id="cnt-total-receive-n" class="text-[11px] text-slate-500 mt-1">0 عملية</p>
+        </div>
+        <div class="bg-white border border-slate-200 rounded-2xl p-5">
+          <div class="text-xs font-semibold text-slate-500">إجمالي التحويل (كاش + آجل)</div>
+          <p id="cnt-total-send" class="text-2xl font-extrabold text-emerald-700 mt-2 tabular-nums">0 ج.م</p>
+          <p id="cnt-total-send-n" class="text-[11px] text-slate-500 mt-1">0 عملية</p>
+        </div>
+        <div class="bg-slate-900 text-white rounded-2xl p-5">
+          <div class="text-xs font-semibold text-slate-300">إجمالي الحركة الكلية</div>
+          <p id="cnt-grand-total" class="text-2xl font-extrabold mt-2 tabular-nums">0 ج.م</p>
+          <p id="cnt-grand-total-n" class="text-[11px] text-slate-300 mt-1">0 عملية</p>
+        </div>
+      </div>
+
+      <div class="bg-white border border-slate-200 rounded-2xl p-5 overflow-x-auto">
+        <table class="w-full text-sm text-right min-w-[680px]">
+          <thead>
+            <tr class="text-[11px] text-slate-500 border-b border-slate-200">
+              <th class="py-2.5 px-3 font-bold">الحساب</th>
+              <th class="py-2.5 px-3 font-bold">النوع</th>
+              <th class="py-2.5 px-3 font-bold">الرقم / المعرف</th>
+              <th class="py-2.5 px-3 font-bold">استلام (عدد)</th>
+              <th class="py-2.5 px-3 font-bold">إجمالي الاستلام</th>
+              <th class="py-2.5 px-3 font-bold">تحويل (عدد)</th>
+              <th class="py-2.5 px-3 font-bold">إجمالي التحويل</th>
+              <th class="py-2.5 px-3 font-bold">إجمالي الحركة</th>
+              <th class="py-2.5 px-3 font-bold text-center">تعديل</th>
+            </tr>
+          </thead>
+          <tbody id="counters-tbody" class="divide-y divide-slate-100"></tbody>
+          <tfoot id="counters-tfoot" class="border-t-2 border-slate-200 bg-slate-50 font-extrabold text-slate-900"></tfoot>
+        </table>
+      </div>
+    </section>
   </main>
+  <!-- Counter Edit Modal -->
+  <div id="counter-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
+    <div class="bg-white rounded-2xl shadow-2xl w-full max-w-md p-6 space-y-4 fade-in">
+      <div class="flex items-center justify-between">
+        <div>
+          <h3 class="text-base font-extrabold text-slate-900">تعديل القيم المبدئية للعداد</h3>
+          <p id="counter-modal-acc-name" class="text-xs font-bold text-indigo-600 mt-0.5">—</p>
+        </div>
+        <button type="button" data-close="counter-modal" class="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <form id="counter-edit-form" class="space-y-3">
+        <input type="hidden" id="cnt-edit-acc-id" />
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label for="cnt-edit-rec-amt" class="block text-xs font-bold text-indigo-700 mb-1">إجمالي الاستلام (ج.م)</label>
+            <input type="number" step="0.01" min="0" id="cnt-edit-rec-amt" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-bold tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-500" required />
+          </div>
+          <div>
+            <label for="cnt-edit-rec-n" class="block text-xs font-bold text-indigo-700 mb-1">عدد عمليات الاستلام</label>
+            <input type="number" step="1" min="0" id="cnt-edit-rec-n" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-bold tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-500" required />
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label for="cnt-edit-send-amt" class="block text-xs font-bold text-emerald-700 mb-1">إجمالي التحويل (ج.م)</label>
+            <input type="number" step="0.01" min="0" id="cnt-edit-send-amt" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-bold tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-500" required />
+          </div>
+          <div>
+            <label for="cnt-edit-send-n" class="block text-xs font-bold text-emerald-700 mb-1">عدد عمليات التحويل</label>
+            <input type="number" step="1" min="0" id="cnt-edit-send-n" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-bold tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-500" required />
+          </div>
+        </div>
+        <div class="flex items-center justify-end gap-2 pt-2">
+          <button type="button" data-close="counter-modal" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold">إلغاء</button>
+          <button type="submit" class="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold">حفظ القيم</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
 
   <script>
     const STORAGE_KEY = 'egypt_cashflow_v2_clean';
@@ -872,6 +1015,8 @@ function doPost(e) {
       customers: [],
       customerPayments: [],
       closings: [],
+      volumeCounters: {},
+      counterResetAt: '',
       sheetsUrl: '',
       autoSync: false
     };
@@ -883,6 +1028,104 @@ function doPost(e) {
     let confirmCallback = null;
     let liquidityChart = null;
     let flowChart = null;
+
+    function buildCountersFromList(txList) {
+      const map = {};
+      (txList || []).forEach(tx => {
+        if (!tx || !tx.accountId) return;
+        const amt = Number(tx.amount) || 0;
+        if (amt <= 0) return;
+        if (!map[tx.accountId]) map[tx.accountId] = { receiveAmt: 0, receiveCount: 0, sendAmt: 0, sendCount: 0 };
+        if (tx.type === 'استلام') {
+          map[tx.accountId].receiveAmt += amt;
+          map[tx.accountId].receiveCount += 1;
+        } else {
+          map[tx.accountId].sendAmt += amt;
+          map[tx.accountId].sendCount += 1;
+        }
+      });
+      return map;
+    }
+
+    function adjustVolumeCounter(tx, sign) {
+      if (!state.volumeCounters || typeof state.volumeCounters !== 'object') state.volumeCounters = {};
+      if (!tx || !tx.accountId) return;
+      const amt = Number(tx.amount) || 0;
+      if (amt <= 0) return;
+      if (!state.volumeCounters[tx.accountId]) {
+        state.volumeCounters[tx.accountId] = { receiveAmt: 0, receiveCount: 0, sendAmt: 0, sendCount: 0 };
+      }
+      const c = state.volumeCounters[tx.accountId];
+      if (tx.type === 'استلام') {
+        c.receiveAmt = Math.max(0, Number((c.receiveAmt + sign * amt).toFixed(2)));
+        c.receiveCount = Math.max(0, c.receiveCount + sign);
+      } else {
+        c.sendAmt = Math.max(0, Number((c.sendAmt + sign * amt).toFixed(2)));
+        c.sendCount = Math.max(0, c.sendCount + sign);
+      }
+    }
+
+    function renderCountersTab() {
+      const tbody = document.getElementById('counters-tbody');
+      const tfoot = document.getElementById('counters-tfoot');
+      if (!tbody || !tfoot) return;
+      const infoEl = document.getElementById('counter-reset-info');
+      if (infoEl) {
+        infoEl.textContent = state.counterResetAt
+          ? `آخر تصفير للعداد: ${new Date(state.counterResetAt).toLocaleString('ar-EG')} — مستقل تماماً عن «مسح العمليات فقط» والأرصدة.`
+          : 'يحسب إجمالي مبالغ وعدد التحويلات والاستلام لكل محفظة وماكينة وحساب انستا باي بشكل مستقل عن «مسح العمليات فقط».';
+      }
+      const vc = state.volumeCounters || {};
+      let sumRecAmt = 0, sumRecN = 0, sumSendAmt = 0, sumSendN = 0;
+
+      if (!state.accounts.length) {
+        tbody.innerHTML = '<tr><td colspan="9" class="text-center py-6 text-slate-400">لا توجد حسابات حالياً.</td></tr>';
+        tfoot.innerHTML = '';
+      } else {
+        tbody.innerHTML = state.accounts.map(a => {
+          const c = vc[a.id] || { receiveAmt: 0, receiveCount: 0, sendAmt: 0, sendCount: 0 };
+          const rowTotal = c.receiveAmt + c.sendAmt;
+          sumRecAmt += c.receiveAmt; sumRecN += c.receiveCount;
+          sumSendAmt += c.sendAmt; sumSendN += c.sendCount;
+          return `
+            <tr class="hover:bg-slate-50 transition">
+              <td class="py-3 px-3 font-extrabold text-slate-900 whitespace-nowrap">${esc(a.name)}</td>
+              <td class="py-3 px-3 whitespace-nowrap"><span class="inline-flex text-[11px] font-bold px-2 py-0.5 rounded-full border ${badgeClass(a.type)}">${esc(a.type)}</span></td>
+              <td class="py-3 px-3 text-xs text-slate-500 tabular-nums whitespace-nowrap" dir="ltr" style="text-align:right">${esc(a.number || '—')}</td>
+              <td class="py-3 px-3 font-bold text-indigo-700 tabular-nums whitespace-nowrap">${c.receiveCount}</td>
+              <td class="py-3 px-3 font-extrabold text-indigo-700 tabular-nums whitespace-nowrap">${fmtMoney(c.receiveAmt)}</td>
+              <td class="py-3 px-3 font-bold text-emerald-700 tabular-nums whitespace-nowrap">${c.sendCount}</td>
+              <td class="py-3 px-3 font-extrabold text-emerald-700 tabular-nums whitespace-nowrap">${fmtMoney(c.sendAmt)}</td>
+              <td class="py-3 px-3 font-extrabold text-slate-900 tabular-nums whitespace-nowrap">${fmtMoney(rowTotal)}</td>
+              <td class="py-3 px-3 text-center whitespace-nowrap">
+                <button type="button" data-edit-counter="${esc(a.id)}" class="edit-counter-btn p-1.5 rounded-lg bg-slate-100 hover:bg-indigo-100 text-slate-600 hover:text-indigo-700 transition" title="تعديل القيم المبدئية">
+                  <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
+                </button>
+              </td>
+            </tr>
+          `;
+        }).join('');
+        tfoot.innerHTML = `
+          <tr>
+            <td colspan="3" class="py-3 px-3">الإجمالي الكلي</td>
+            <td class="py-3 px-3 tabular-nums text-indigo-700">${sumRecN}</td>
+            <td class="py-3 px-3 tabular-nums text-indigo-700">${fmtMoney(sumRecAmt)}</td>
+            <td class="py-3 px-3 tabular-nums text-emerald-700">${sumSendN}</td>
+            <td class="py-3 px-3 tabular-nums text-emerald-700">${fmtMoney(sumSendAmt)}</td>
+            <td class="py-3 px-3 tabular-nums">${fmtMoney(sumRecAmt + sumSendAmt)}</td>
+            <td></td>
+          </tr>
+        `;
+      }
+
+      document.getElementById('cnt-total-receive').textContent = fmtMoney(sumRecAmt);
+      document.getElementById('cnt-total-receive-n').textContent = `${sumRecN} عملية`;
+      document.getElementById('cnt-total-send').textContent = fmtMoney(sumSendAmt);
+      document.getElementById('cnt-total-send-n').textContent = `${sumSendN} عملية`;
+      document.getElementById('cnt-grand-total').textContent = fmtMoney(sumRecAmt + sumSendAmt);
+      document.getElementById('cnt-grand-total-n').textContent = `${sumRecN + sumSendN} عملية`;
+      if (window.lucide) lucide.createIcons();
+    }
 
     function loadState() {
       try {
@@ -897,6 +1140,8 @@ function doPost(e) {
               customers: Array.isArray(p.customers) ? p.customers : [],
               customerPayments: Array.isArray(p.customerPayments) ? p.customerPayments : [],
               closings: Array.isArray(p.closings) ? p.closings : [],
+              volumeCounters: (p.volumeCounters && typeof p.volumeCounters === 'object') ? p.volumeCounters : buildCountersFromList(Array.isArray(p.transactions) ? p.transactions : []),
+              counterResetAt: p.counterResetAt || '',
               sheetsUrl: p.sheetsUrl || '',
               autoSync: Boolean(p.autoSync)
             };
@@ -985,11 +1230,10 @@ function doPost(e) {
     }
 
     function computeTotals() {
-      let totalReceive = 0, totalSend = 0, totalCashIn = 0, totalCashOut = 0, totalExpenses = 0;
+      let totalReceive = 0, totalSend = 0, totalCashIn = 0, totalCashOut = 0;
       state.transactions.forEach(tx => {
         const lineAmt = Number(tx.amount) || 0;
         const cashAmt = tx.cashAmount !== undefined && tx.cashAmount !== '' ? (Number(tx.cashAmount) || 0) : lineAmt;
-        if (tx.expense) totalExpenses += Number(tx.expense) || 0;
         if (tx.type === 'استلام') {
           totalReceive += lineAmt;
           totalCashOut += cashAmt;
@@ -1003,7 +1247,6 @@ function doPost(e) {
       state.customerPayments.forEach(p => {
         const pa = Number(p.amount) || 0;
         if (pa > 0) totalCashIn += pa;
-        else if (pa < 0) totalExpenses += Math.abs(pa);
       });
       const currentCash = (Number(state.openingCash) || 0) + totalCashIn - totalCashOut;
 
@@ -1023,10 +1266,12 @@ function doPost(e) {
         if (cs.balance > 0.01) { creditRem += cs.balance; creditOpenCount++; }
       });
 
+      const liquidNoCredit = currentCash + walletsTotal + instaTotal + fawryTotal;
       return {
-        totalReceive, totalSend, totalCashIn, totalCashOut, totalExpenses, currentCash,
+        totalReceive, totalSend, totalCashIn, totalCashOut, currentCash,
         walletsTotal, walletsCount, instaTotal, instaCount, fawryTotal, fawryCount,
-        grandTotal: currentCash + walletsTotal + instaTotal + fawryTotal,
+        liquidNoCredit,
+        grandTotal: liquidNoCredit + creditRem,
         creditDue, creditPaid, creditRem, creditOpenCount
       };
     }
@@ -1048,7 +1293,7 @@ function doPost(e) {
       document.getElementById('kpi-fawry').textContent = fmtMoney(t.fawryTotal);
       document.getElementById('kpi-fawry-count').textContent = `${t.fawryCount} ماكينات`;
       document.getElementById('kpi-total').textContent = fmtMoney(t.grandTotal);
-      document.getElementById('kpi-credit-sub').textContent = t.totalExpenses > 0 ? `آجل: ${fmtMoney(t.creditRem)} • مصاريف: ${fmtMoney(t.totalExpenses)}` : `آجل عند العملاء: ${fmtMoney(t.creditRem)}`;
+      document.getElementById('kpi-credit-sub').textContent = `كاش + خطوط: ${fmtMoney(t.liquidNoCredit)} • آجل: ${fmtMoney(t.creditRem)}`;
 
       renderAccountSelect();
       renderCustomerSelect();
@@ -1057,6 +1302,7 @@ function doPost(e) {
       renderTransactionsTable();
       renderManageAccountsTable();
       renderCreditTab(t);
+      renderCountersTab();
       renderClosingPanel(t);
       renderClosingsHistory();
       renderCharts(t);
@@ -1227,7 +1473,7 @@ function doPost(e) {
             <td class="py-3 px-3 font-bold whitespace-nowrap">${esc(acc ? acc.name : 'محذوف')}</td>
             <td class="py-3 px-3 font-extrabold tabular-nums whitespace-nowrap">${fmtMoney(lineAmt)}</td>
             <td class="py-3 px-3 font-bold tabular-nums ${accImp >= 0 ? 'text-emerald-700' : 'text-rose-700'}" dir="ltr" style="text-align:right">${fmtSigned(accImp)}</td>
-            <td class="py-3 px-3 font-bold tabular-nums whitespace-nowrap ${tx.expense > 0 ? 'text-purple-700' : (cashImp >= 0 ? 'text-emerald-700' : 'text-rose-700')}" style="text-align:right">${tx.expense > 0 ? `مصاريف: ${Number(tx.expense).toLocaleString('en-US')}` : `<span dir="ltr">${fmtSigned(cashImp)}</span>`}</td>
+            <td class="py-3 px-3 font-bold tabular-nums whitespace-nowrap ${cashImp >= 0 ? 'text-emerald-700' : 'text-rose-700'}" style="text-align:right"><span dir="ltr">${fmtSigned(cashImp)}</span></td>
             <td class="py-3 px-3 text-xs text-slate-600 max-w-[180px] truncate">${esc(noteTxt)}</td>
             <td class="py-3 px-3 text-center">
               <button type="button" data-del-tx="${esc(tx.id)}" class="del-tx-btn p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
@@ -1482,7 +1728,6 @@ function doPost(e) {
       const txChrono = [...state.transactions].reverse().map(tx => {
         const acc = state.accounts.find(a => a.id === tx.accountId);
         const cust = state.customers.find(c => c.id === tx.customerId);
-        const expTag = (tx.expense && tx.expense > 0) ? ` [مصاريف: ${tx.expense}]` : '';
         return {
           id: tx.id,
           timestamp: tx.timestamp,
@@ -1491,7 +1736,7 @@ function doPost(e) {
           customerName: cust ? cust.name : (tx.customerName || ''),
           amount: Number(tx.amount) || 0,
           cashAmount: Number(tx.cashAmount) || 0,
-          notes: ((tx.notes || '') + expTag).trim()
+          notes: String(tx.notes || '').trim()
         };
       });
       const customersPayload = state.customers.map(c => {
@@ -1521,7 +1766,9 @@ function doPost(e) {
           actual: Number(c.actual) || 0,
           status: c.diff === 0 ? 'مطابق' : (c.diff > 0 ? 'زيادة' : 'عجز'),
           notes: c.notes || ''
-        }))
+        })),
+        volumeCounters: state.volumeCounters || {},
+        counterResetAt: state.counterResetAt || ''
       };
     }
 
@@ -1591,6 +1838,12 @@ function doPost(e) {
         }
         if (Array.isArray(data.transactions)) state.transactions = data.transactions;
         if (Array.isArray(data.closings)) state.closings = data.closings;
+        if (data.volumeCounters && typeof data.volumeCounters === 'object') {
+          state.volumeCounters = data.volumeCounters;
+        }
+        if (typeof data.counterResetAt === 'string') {
+          state.counterResetAt = data.counterResetAt;
+        }
         activeCustomerId = null;
         saveState(true); renderAll();
         const t = new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
@@ -1713,13 +1966,13 @@ function doPost(e) {
           accountId,
           amount,
           cashAmount,
-          expense: 0,
           creditMode: type === 'تحويل آجل' ? 'receivable' : '',
           customerId,
           customerName,
           notes
         };
         state.transactions.unshift(tx);
+        adjustVolumeCounter(tx, 1);
         saveState();
         document.getElementById('tx-amount').value = '';
         document.getElementById('tx-cash-amount').value = '';
@@ -1746,6 +1999,8 @@ function doPost(e) {
         if (!b) return;
         const id = b.dataset.delTx;
         openConfirm('حذف العملية', 'سيتم حذف العملية وإعادة حساب الأرصدة.', () => {
+          const target = state.transactions.find(t => t.id === id);
+          if (target) adjustVolumeCounter(target, -1);
           state.transactions = state.transactions.filter(t => t.id !== id);
           state.customerPayments = state.customerPayments.filter(p => p.sourceTxId !== id);
           saveState(); renderAll(); showToast('تم الحذف.', 'info');
@@ -1963,6 +2218,46 @@ function doPost(e) {
         };
         r.readAsText(f); e.target.value = '';
       });
+      document.getElementById('counters-tbody').addEventListener('click', e => {
+        const b = e.target.closest('.edit-counter-btn');
+        if (!b) return;
+        const accId = b.dataset.editCounter;
+        const acc = state.accounts.find(a => a.id === accId);
+        if (!acc) return;
+        const c = (state.volumeCounters && state.volumeCounters[accId]) || { receiveAmt: 0, receiveCount: 0, sendAmt: 0, sendCount: 0 };
+        document.getElementById('cnt-edit-acc-id').value = accId;
+        document.getElementById('counter-modal-acc-name').textContent = `${acc.name}${acc.number ? ' (' + acc.number + ')' : ''}`;
+        document.getElementById('cnt-edit-rec-amt').value = c.receiveAmt || 0;
+        document.getElementById('cnt-edit-rec-n').value = c.receiveCount || 0;
+        document.getElementById('cnt-edit-send-amt').value = c.sendAmt || 0;
+        document.getElementById('cnt-edit-send-n').value = c.sendCount || 0;
+        openModal('counter-modal');
+      });
+      document.getElementById('counter-edit-form').addEventListener('submit', e => {
+        e.preventDefault();
+        const accId = document.getElementById('cnt-edit-acc-id').value;
+        if (!accId) return;
+        if (!state.volumeCounters || typeof state.volumeCounters !== 'object') state.volumeCounters = {};
+        state.volumeCounters[accId] = {
+          receiveAmt: Math.max(0, Number(document.getElementById('cnt-edit-rec-amt').value) || 0),
+          receiveCount: Math.max(0, Math.floor(Number(document.getElementById('cnt-edit-rec-n').value) || 0)),
+          sendAmt: Math.max(0, Number(document.getElementById('cnt-edit-send-amt').value) || 0),
+          sendCount: Math.max(0, Math.floor(Number(document.getElementById('cnt-edit-send-n').value) || 0))
+        };
+        saveState();
+        closeModal('counter-modal');
+        renderCountersTab();
+        showToast('تم تحديث القيم المبدئية للعداد.');
+      });
+      document.getElementById('reset-counters-btn').addEventListener('click', () => {
+        openConfirm('تصفير العداد فقط', 'سيتم تصفير عداد إجمالي العمليات (عدد ومبالغ الاستلام والتحويل) لكل الحسابات فقط، دون المساس بالأرصدة أو الكاش أو سجل العمليات أو العملاء.', () => {
+          state.volumeCounters = {};
+          state.counterResetAt = new Date().toISOString();
+          saveState();
+          renderCountersTab();
+          showToast('تم تصفير العداد بنجاح.', 'info');
+        });
+      });
       document.getElementById('reset-all-btn').addEventListener('click', () => {
         openConfirm('مسح العمليات وترحيل الأرصدة', 'سيتم ترحيل الرصيد الحالي لكل حساب والكاش وأرصدة العملاء المتبقية كأرصدة افتتاحية جديدة، ثم مسح سجل العمليات والدفعات.', () => {
           const curTotals = computeTotals();
@@ -1994,6 +2289,8 @@ function doPost(e) {
               customers: [],
               customerPayments: [],
               closings: [],
+              volumeCounters: {},
+              counterResetAt: '',
               sheetsUrl: '',
               autoSync: false
             };
