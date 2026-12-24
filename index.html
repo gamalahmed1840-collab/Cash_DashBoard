@@ -68,6 +68,10 @@
           <label class="block text-xs font-bold text-slate-700 mb-1">الرصيد الافتتاحي (ج.م)</label>
           <input type="number" id="edit-acc-opening" min="0" step="0.01" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-bold tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-500" />
         </div>
+        <div>
+          <label for="edit-acc-limit" class="block text-xs font-bold text-slate-700 mb-1">حد التحويل / الليمت (ج.م) — ضع 0 لبدون حد</label>
+          <input type="number" id="edit-acc-limit" min="0" step="100" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-bold tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+        </div>
         <div class="flex justify-end gap-2 pt-3">
           <button type="button" id="edit-acc-cancel" class="px-4 py-2 rounded-xl text-sm font-bold bg-slate-100 hover:bg-slate-200 text-slate-700">إلغاء</button>
           <button type="submit" class="px-4 py-2 rounded-xl text-sm font-bold bg-indigo-600 hover:bg-indigo-700 text-white">حفظ التعديلات</button>
@@ -988,6 +992,10 @@ function doPost(e) {
             <input type="number" step="1" min="0" id="cnt-edit-send-n" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-bold tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-500" required />
           </div>
         </div>
+        <div>
+          <label for="cnt-edit-limit" class="block text-xs font-bold text-slate-700 mb-1">حد التحويل / الليمت لهذا الحساب (ج.م) — ضع 0 لبدون حد</label>
+          <input type="number" step="100" min="0" id="cnt-edit-limit" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-bold tabular-nums focus:outline-none focus:ring-2 focus:ring-slate-500" />
+        </div>
         <div class="flex items-center justify-end gap-2 pt-2">
           <button type="button" data-close="counter-modal" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold">إلغاء</button>
           <button type="submit" class="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold">حفظ القيم</button>
@@ -1016,6 +1024,7 @@ function doPost(e) {
       customerPayments: [],
       closings: [],
       volumeCounters: {},
+      accountLimits: {},
       counterResetAt: '',
       sheetsUrl: '',
       autoSync: false
@@ -1095,7 +1104,20 @@ function doPost(e) {
               <td class="py-3 px-3 font-bold text-indigo-700 tabular-nums whitespace-nowrap">${c.receiveCount}</td>
               <td class="py-3 px-3 font-extrabold text-indigo-700 tabular-nums whitespace-nowrap">${fmtMoney(c.receiveAmt)}</td>
               <td class="py-3 px-3 font-bold text-emerald-700 tabular-nums whitespace-nowrap">${c.sendCount}</td>
-              <td class="py-3 px-3 font-extrabold text-emerald-700 tabular-nums whitespace-nowrap">${fmtMoney(c.sendAmt)}</td>
+              <td class="py-3 px-3 whitespace-nowrap">
+                ${(() => {
+                  const lm = getLimitMeta(c.sendAmt, getAccountLimit(a.id));
+                  return `<div class="min-w-[120px]">
+                    <div class="flex items-center justify-between gap-2 text-xs font-extrabold ${lm.reached ? 'text-rose-700' : 'text-emerald-700'} tabular-nums">
+                      <span>${fmtMoney(c.sendAmt)}</span>
+                      <span class="text-[10px]">${lm.pctTxt}</span>
+                    </div>
+                    <div class="w-full h-1.5 rounded-full bg-slate-200 overflow-hidden mt-1">
+                      <div class="h-full ${lm.barCls} rounded-full" style="width:${lm.pct.toFixed(1)}%"></div>
+                    </div>
+                  </div>`;
+                })()}
+              </td>
               <td class="py-3 px-3 font-extrabold text-slate-900 tabular-nums whitespace-nowrap">${fmtMoney(rowTotal)}</td>
               <td class="py-3 px-3 text-center whitespace-nowrap">
                 <button type="button" data-edit-counter="${esc(a.id)}" class="edit-counter-btn p-1.5 rounded-lg bg-slate-100 hover:bg-indigo-100 text-slate-600 hover:text-indigo-700 transition" title="تعديل القيم المبدئية">
@@ -1141,6 +1163,7 @@ function doPost(e) {
               customerPayments: Array.isArray(p.customerPayments) ? p.customerPayments : [],
               closings: Array.isArray(p.closings) ? p.closings : [],
               volumeCounters: (p.volumeCounters && typeof p.volumeCounters === 'object') ? p.volumeCounters : buildCountersFromList(Array.isArray(p.transactions) ? p.transactions : []),
+              accountLimits: (p.accountLimits && typeof p.accountLimits === 'object') ? p.accountLimits : {},
               counterResetAt: p.counterResetAt || '',
               sheetsUrl: p.sheetsUrl || '',
               autoSync: Boolean(p.autoSync)
@@ -1400,6 +1423,32 @@ function doPost(e) {
       }
     }
 
+    const DEFAULT_SEND_LIMIT = 200000;
+    function getAccountLimit(accId) {
+      const map = state.accountLimits || {};
+      if (accId && Object.prototype.hasOwnProperty.call(map, accId)) {
+        const v = Number(map[accId]);
+        return Number.isFinite(v) && v >= 0 ? v : DEFAULT_SEND_LIMIT;
+      }
+      return DEFAULT_SEND_LIMIT;
+    }
+    function getLimitMeta(sentAmt, limitVal) {
+      const amt = Math.max(0, Number(sentAmt) || 0);
+      const lim = (limitVal === undefined || limitVal === null) ? DEFAULT_SEND_LIMIT : Number(limitVal);
+      if (!lim || lim <= 0) {
+        return { amt, lim: 0, noLimit: true, pct: 0, pctTxt: 'بدون حد', barCls: 'bg-slate-300', cardCls: 'border-slate-200 bg-white', txtCls: 'text-slate-500', reached: false };
+      }
+      const pctRaw = (amt / lim) * 100;
+      const pct = Math.min(100, pctRaw);
+      if (amt >= lim) {
+        return { amt, lim, noLimit: false, pct, pctTxt: Math.round(pctRaw) + '%', barCls: 'bg-rose-600', cardCls: 'border-rose-400 bg-rose-50/40', txtCls: 'text-rose-700', reached: true };
+      }
+      if (pctRaw >= 70) {
+        return { amt, lim, noLimit: false, pct, pctTxt: Math.round(pctRaw) + '%', barCls: 'bg-amber-500', cardCls: 'border-amber-300 bg-amber-50/20', txtCls: 'text-amber-700', reached: false };
+      }
+      return { amt, lim, noLimit: false, pct, pctTxt: pctRaw > 0 && pctRaw < 1 ? '<1%' : Math.round(pctRaw) + '%', barCls: 'bg-emerald-500', cardCls: 'border-slate-200 bg-white', txtCls: 'text-slate-600', reached: false };
+    }
+
     function renderAccountsGrid() {
       const grid = document.getElementById('accounts-grid');
       const items = currentFilter === 'all' ? state.accounts : state.accounts.filter(a => a.type === currentFilter);
@@ -1407,10 +1456,25 @@ function doPost(e) {
         grid.innerHTML = '<div class="col-span-full text-center py-6 text-sm text-slate-400">لا توجد حسابات هنا.</div>';
         return;
       }
+      const vc = state.volumeCounters || {};
       grid.innerHTML = items.map(a => {
         const s = computeAccountStats(a.id);
+        const sentCounter = (vc[a.id] && Number(vc[a.id].sendAmt)) || 0;
+        const lm = getLimitMeta(sentCounter, getAccountLimit(a.id));
+        const barHtml = lm.noLimit
+          ? `<div class="mb-3 text-[10px] font-bold text-slate-400">حد التحويل: بدون حد (${lm.amt.toLocaleString('en-US')} ج.م محوّل)</div>`
+          : `<div class="mb-3">
+              <div class="flex items-center justify-between gap-2 text-[10px] font-bold mb-1">
+                <span class="${lm.txtCls} tabular-nums">حد التحويل: ${lm.amt.toLocaleString('en-US')} / ${lm.lim.toLocaleString('en-US')}</span>
+                <span class="${lm.reached ? 'px-1.5 py-0.5 rounded bg-rose-600 text-white' : lm.txtCls} tabular-nums">${lm.reached ? 'ممتلئ (' + lm.pctTxt + ')' : lm.pctTxt}</span>
+              </div>
+              <div class="w-full h-2 rounded-full bg-slate-200/80 overflow-hidden">
+                <div class="h-full ${lm.barCls} rounded-full transition-all duration-300" style="width:${lm.pct.toFixed(1)}%"></div>
+              </div>
+            </div>`;
         return `
-          <div class="border border-slate-200 rounded-xl p-4 bg-white">
+          <div class="border ${lm.cardCls} rounded-xl p-4 transition">
+            ${barHtml}
             <div class="flex items-start justify-between gap-2">
               <div class="min-w-0">
                 <h3 class="text-sm font-extrabold truncate">${esc(a.name)}</h3>
@@ -2034,6 +2098,7 @@ function doPost(e) {
           document.getElementById('edit-acc-type').value = a.type;
           document.getElementById('edit-acc-number').value = a.number;
           document.getElementById('edit-acc-opening').value = a.opening;
+          document.getElementById('edit-acc-limit').value = getAccountLimit(a.id);
           openModal('edit-acc-modal');
           return;
         }
@@ -2055,6 +2120,9 @@ function doPost(e) {
         a.type = document.getElementById('edit-acc-type').value;
         a.number = document.getElementById('edit-acc-number').value.trim();
         a.opening = Number(document.getElementById('edit-acc-opening').value) || 0;
+        if (!state.accountLimits || typeof state.accountLimits !== 'object') state.accountLimits = {};
+        const rawLim = document.getElementById('edit-acc-limit').value;
+        state.accountLimits[a.id] = rawLim === '' ? DEFAULT_SEND_LIMIT : Math.max(0, Number(rawLim) || 0);
         saveState(); closeModal('edit-acc-modal'); renderAll(); showToast('تم تعديل الحساب.');
       });
 
@@ -2231,6 +2299,7 @@ function doPost(e) {
         document.getElementById('cnt-edit-rec-n').value = c.receiveCount || 0;
         document.getElementById('cnt-edit-send-amt').value = c.sendAmt || 0;
         document.getElementById('cnt-edit-send-n').value = c.sendCount || 0;
+        document.getElementById('cnt-edit-limit').value = getAccountLimit(accId);
         openModal('counter-modal');
       });
       document.getElementById('counter-edit-form').addEventListener('submit', e => {
@@ -2244,9 +2313,13 @@ function doPost(e) {
           sendAmt: Math.max(0, Number(document.getElementById('cnt-edit-send-amt').value) || 0),
           sendCount: Math.max(0, Math.floor(Number(document.getElementById('cnt-edit-send-n').value) || 0))
         };
+        if (!state.accountLimits || typeof state.accountLimits !== 'object') state.accountLimits = {};
+        const rawCntLim = document.getElementById('cnt-edit-limit').value;
+        state.accountLimits[accId] = rawCntLim === '' ? DEFAULT_SEND_LIMIT : Math.max(0, Number(rawCntLim) || 0);
         saveState();
         closeModal('counter-modal');
         renderCountersTab();
+        renderAccountsGrid();
         showToast('تم تحديث القيم المبدئية للعداد.');
       });
       document.getElementById('reset-counters-btn').addEventListener('click', () => {
@@ -2255,6 +2328,7 @@ function doPost(e) {
           state.counterResetAt = new Date().toISOString();
           saveState();
           renderCountersTab();
+          renderAccountsGrid();
           showToast('تم تصفير العداد بنجاح.', 'info');
         });
       });
@@ -2290,6 +2364,7 @@ function doPost(e) {
               customerPayments: [],
               closings: [],
               volumeCounters: {},
+              accountLimits: {},
               counterResetAt: '',
               sheetsUrl: '',
               autoSync: false
